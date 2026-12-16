@@ -48,12 +48,34 @@ final class Razorpay
         return self::request('GET', '/plans/' . rawurlencode($planId));
     }
 
-    /** @param array<string, string> $notes */
-    public static function createSubscription(string $planId, array $notes): array
+    /**
+     * Creates a monthly plan that charges `amountPaise` (at least 100) every month.
+     * @param array<string, string> $notes
+     */
+    public static function createMonthlyPlan(int $amountPaise, string $name, string $description, array $notes = []): array
+    {
+        return self::request('POST', '/plans', [
+            'period' => 'monthly',
+            'interval' => 1,
+            'item' => [
+                'name' => mb_substr($name, 0, 100),
+                'amount' => $amountPaise,
+                'currency' => 'INR',
+                'description' => mb_substr($description, 0, 255),
+            ],
+            'notes' => $notes,
+        ]);
+    }
+
+    /**
+     * `totalCount` is the number of monthly charges; null uses SUBSCRIPTION_TOTAL_COUNT.
+     * @param array<string, string> $notes
+     */
+    public static function createSubscription(string $planId, array $notes, ?int $totalCount = null): array
     {
         return self::request('POST', '/subscriptions', [
             'plan_id' => $planId,
-            'total_count' => Config::int('SUBSCRIPTION_TOTAL_COUNT'),
+            'total_count' => $totalCount ?? Config::int('SUBSCRIPTION_TOTAL_COUNT'),
             'customer_notify' => 1,
             'notes' => $notes,
         ]);

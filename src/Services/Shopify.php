@@ -43,6 +43,41 @@ final class Shopify
         ];
     }
 
+    /**
+     * Fetches several variants in one call. Unknown ids are left out of the result.
+     *
+     * @param list<string> $variantIds numeric ids or gids
+     * @return array<string, array{id: string, title: string, productTitle: string, price: string, availableForSale: bool}>
+     *         keyed by variant gid
+     */
+    public static function getVariants(array $variantIds): array
+    {
+        if ($variantIds === []) {
+            return [];
+        }
+        $data = self::graphql(
+            'query Variants($ids: [ID!]!) {
+              nodes(ids: $ids) { ... on ProductVariant { id title price availableForSale product { title } } }
+            }',
+            ['ids' => array_values(array_unique(array_map(self::toVariantGid(...), $variantIds)))]
+        );
+
+        $variants = [];
+        foreach ($data['nodes'] ?? [] as $v) {
+            if (!is_array($v) || !isset($v['id'], $v['product'])) {
+                continue;
+            }
+            $variants[$v['id']] = [
+                'id' => $v['id'],
+                'title' => $v['title'],
+                'productTitle' => $v['product']['title'],
+                'price' => (string) $v['price'],
+                'availableForSale' => (bool) $v['availableForSale'],
+            ];
+        }
+        return $variants;
+    }
+
     public static function findOrCreateCustomer(string $email, string $name, string $phone): string
     {
         $found = self::graphql(
@@ -73,7 +108,13 @@ final class Shopify
     /**
      * Creates an already-paid order for one subscription charge.
      *
-     * @param array{customerId: string, email: string, name: string, phone: string, variantId: string,
+     * Either `variantId` (one unit at the current price) or `lineItems` (each with its own quantity and,
+     * optionally, a locked unit price in paise). `discountPaise` is taken off the order total as a
+     * discount code named `discountCode`, so the order total can match the amount charged exactly.
+     *
+     * @param array{customerId: string, email: string, name: string, phone: string, variantId?: string,
+     *              lineItems?: list<array{variantId: string, quantity: int, unitPricePaise?: int|null}>,
+     *              discountPaise?: int, discountCode?: string, noteExtra?: string,
      *              shippingAddress: array, amountPaise: int, razorpayPaymentId: string, razorpaySubscriptionId: string} $input
      * @return array{id: string, name: string}
      */
@@ -82,6 +123,44 @@ final class Shopify
         $person = self::splitName($input['name']);
         $address = array_merge($input['shippingAddress'], $person, ['phone' => $input['phone']]);
 
+        $lineItems = [];
+        foreach ($input['lineItems'] ?? [['variantId' => $input['variantId'], 'quantity' => 1]] as $item) {
+            $line = ['variantId' => self::toVariantGid($item['variantId']), 'quantity' => $item['quantity']];
+            if (isset($item['unitPricePaise'])) {
+                $line['priceSet'] = ['shopMoney' => ['amount' => self::rupees($item['unitPricePaise']), 'currencyCode' => 'INR']];
+            }
+            $lineItems[] = $line;
+        }
+
+        $note = "Razorpay subscription {$input['razorpaySubscriptionId']}, payment {$input['razorpayPaymentId']}";
+        if (($input['noteExtra'] ?? '') !== '') {
+            $note .= "\n" . $input['noteExtra'];
+        }
+
+        $order = [
+            'customer' => ['toAssociate' => ['id' => $input['customerId']]],
+            'email' => $input['email'],
+            'phone' => $input['phone'],
+            'lineItems' => $lineItems,
+            'shippingAddress' => $address,
+            'billingAddress' => $address,
+            'financialStatus' => 'PAID',
+            'transactions' => [[
+                'kind' => 'SALE',
+                'status' => 'SUCCESS',
+                'gateway' => 'Razorpay',
+                'amountSet' => ['shopMoney' => ['amount' => self::rupees($input['amountPaise']), 'currencyCode' => 'INR']],
+            ]],
+            'tags' => ['subscription', 'razorpay'],
+            'note' => $note,
+        ];
+        if (($input['discountPaise'] ?? 0) > 0) {
+            $order['discountCode'] = ['itemFixedDiscountCode' => [
+                'code' => $input['discountCode'] ?? 'SUBSCRIPTION',
+                'amountSet' => ['shopMoney' => ['amount' => self::rupees($input['discountPaise']), 'currencyCode' => 'INR']],
+            ]];
+        }
+
         $data = self::graphql(
             'mutation CreateOrder($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) {
               orderCreate(order: $order, options: $options) {
@@ -89,37 +168,21 @@ final class Shopify
                 userErrors { field message }
               }
             }',
-            [
-                'order' => [
-                    'customer' => ['toAssociate' => ['id' => $input['customerId']]],
-                    'email' => $input['email'],
-                    'phone' => $input['phone'],
-                    'lineItems' => [['variantId' => self::toVariantGid($input['variantId']), 'quantity' => 1]],
-                    'shippingAddress' => $address,
-                    'billingAddress' => $address,
-                    'financialStatus' => 'PAID',
-                    'transactions' => [[
-                        'kind' => 'SALE',
-                        'status' => 'SUCCESS',
-                        'gateway' => 'Razorpay',
-                        'amountSet' => ['shopMoney' => [
-                            'amount' => number_format($input['amountPaise'] / 100, 2, '.', ''),
-                            'currencyCode' => 'INR',
-                        ]],
-                    ]],
-                    'tags' => ['subscription', 'razorpay'],
-                    'note' => "Razorpay subscription {$input['razorpaySubscriptionId']}, payment {$input['razorpayPaymentId']}",
-                ],
-                'options' => ['inventoryBehaviour' => 'DECREMENT_OBEYING_POLICY', 'sendReceipt' => false],
-            ]
+            ['order' => $order, 'options' => ['inventoryBehaviour' => 'DECREMENT_OBEYING_POLICY', 'sendReceipt' => false]]
         );
 
         self::assertNoUserErrors('orderCreate', $data['orderCreate']['userErrors'] ?? []);
-        $order = $data['orderCreate']['order'] ?? null;
-        if (!$order) {
+        $created = $data['orderCreate']['order'] ?? null;
+        if (!$created) {
             throw new ShopifyError('orderCreate returned no order');
         }
-        return ['id' => $order['id'], 'name' => $order['name']];
+        return ['id' => $created['id'], 'name' => $created['name']];
+    }
+
+    /** 98999 paise => "989.99" */
+    private static function rupees(int $paise): string
+    {
+        return number_format($paise / 100, 2, '.', '');
     }
 
     private static function graphql(string $query, array $variables): array

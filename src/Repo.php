@@ -39,18 +39,68 @@ final class Repo
         return array_map(self::subscription(...), $rows);
     }
 
+    /** The basket columns (planMonths, discountPercent, basketTotalPaise, monthlyAmountPaise) are optional. */
     public static function insertSubscription(array $s): int
     {
         $row = Db::one(
             'INSERT INTO "subscription" ("razorpaySubscriptionId", "planId", "shopifyVariantId", "name", "email",
-                "phone", "shippingAddress", "status")
-             VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?) RETURNING "id"',
+                "phone", "shippingAddress", "status", "planMonths", "discountPercent", "basketTotalPaise", "monthlyAmountPaise")
+             VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?) RETURNING "id"',
             [
                 $s['razorpaySubscriptionId'], $s['planId'], $s['shopifyVariantId'], $s['name'], $s['email'],
                 $s['phone'], json_encode($s['shippingAddress'], JSON_UNESCAPED_UNICODE), $s['status'],
+                $s['planMonths'] ?? null, $s['discountPercent'] ?? null, $s['basketTotalPaise'] ?? null, $s['monthlyAmountPaise'] ?? null,
             ]
         );
         return (int) $row['id'];
+    }
+
+    /** @param list<array{shopifyVariantId: string, title: string, quantity: int, unitPricePaise: int}> $items */
+    public static function insertSubscriptionItems(int $subscriptionId, array $items): void
+    {
+        foreach ($items as $item) {
+            Db::run(
+                'INSERT INTO "subscription_item" ("subscriptionId", "shopifyVariantId", "title", "quantity", "unitPricePaise")
+                 VALUES (?, ?, ?, ?, ?)',
+                [$subscriptionId, $item['shopifyVariantId'], $item['title'], $item['quantity'], $item['unitPricePaise']]
+            );
+        }
+    }
+
+    /** @return list<array{shopifyVariantId: string, title: string, quantity: int, unitPricePaise: int}> empty for single-product subscriptions */
+    public static function subscriptionItems(int $subscriptionId): array
+    {
+        $rows = Db::all(
+            'SELECT "shopifyVariantId", "title", "quantity", "unitPricePaise" FROM "subscription_item"
+             WHERE "subscriptionId" = ? ORDER BY "id"',
+            [$subscriptionId]
+        );
+        return array_map(static fn (array $r): array => [
+            'shopifyVariantId' => (string) $r['shopifyVariantId'],
+            'title' => (string) $r['title'],
+            'quantity' => (int) $r['quantity'],
+            'unitPricePaise' => (int) $r['unitPricePaise'],
+        ], $rows);
+    }
+
+    public static function cachedPlanId(string $razorpayKeyId, int $amountPaise, int $months): ?string
+    {
+        $row = Db::one(
+            'SELECT "planId" FROM "razorpay_plan" WHERE "razorpayKeyId" = ? AND "amountPaise" = ? AND "months" = ?',
+            [$razorpayKeyId, $amountPaise, $months]
+        );
+        return $row ? (string) $row['planId'] : null;
+    }
+
+    /** Keeps the first plan saved for this amount if two requests raced; returns the plan id to use. */
+    public static function cachePlanId(string $razorpayKeyId, int $amountPaise, int $months, string $planId): string
+    {
+        Db::run(
+            'INSERT INTO "razorpay_plan" ("razorpayKeyId", "amountPaise", "months", "planId") VALUES (?, ?, ?, ?)
+             ON CONFLICT ("razorpayKeyId", "amountPaise", "months") DO NOTHING',
+            [$razorpayKeyId, $amountPaise, $months, $planId]
+        );
+        return self::cachedPlanId($razorpayKeyId, $amountPaise, $months) ?? $planId;
     }
 
     /** Updates the given columns and bumps "updatedAt". */
@@ -128,6 +178,9 @@ final class Repo
             return null;
         }
         $row['id'] = (int) $row['id'];
+        foreach (['planMonths', 'discountPercent', 'basketTotalPaise', 'monthlyAmountPaise'] as $column) {
+            $row[$column] = isset($row[$column]) ? (int) $row[$column] : null;
+        }
         $row['shippingAddress'] = json_decode((string) $row['shippingAddress'], true);
         foreach (['nextChargeAt', 'createdAt', 'updatedAt'] as $column) {
             $row[$column] = Db::iso($row[$column]);

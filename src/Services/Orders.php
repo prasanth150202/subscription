@@ -45,7 +45,7 @@ final class Orders
                 'amountPaise' => $payment['amountPaise'],
                 'razorpayPaymentId' => $payment['razorpayPaymentId'],
                 'razorpaySubscriptionId' => $sub['razorpaySubscriptionId'],
-            ]);
+            ] + self::basketOrderFields($sub, $payment));
 
             Db::run(
                 'UPDATE "payment" SET "shopifyOrderId" = ?, "shopifyOrderName" = ? WHERE "id" = ?',
@@ -60,5 +60,41 @@ final class Orders
         }
         Email::sendPaymentReceipt($result['sub']['email'], $result['sub']['name'], $result['payment']['amountPaise'], $result['order']['name']);
         return $result['order']['name'];
+    }
+
+    /**
+     * For a basket subscription: every product at the price locked in at signup, and the plan discount
+     * as the difference between that total and the amount actually charged, so the order total equals
+     * the payment to the paisa. Empty for single-product subscriptions.
+     */
+    private static function basketOrderFields(array $sub, array $payment): array
+    {
+        $items = Repo::subscriptionItems($sub['id']);
+        if ($items === []) {
+            return [];
+        }
+
+        $subtotal = 0;
+        $lineItems = [];
+        foreach ($items as $item) {
+            $subtotal += $item['unitPricePaise'] * $item['quantity'];
+            $lineItems[] = ['variantId' => $item['shopifyVariantId'], 'quantity' => $item['quantity'], 'unitPricePaise' => $item['unitPricePaise']];
+        }
+
+        $discount = $subtotal - $payment['amountPaise'];
+        if ($discount < 0) {
+            Logger::warn('Payment is more than the basket total', ['paymentId' => $payment['razorpayPaymentId'], 'subtotal' => $subtotal]);
+            $discount = 0;
+        }
+
+        $months = $sub['planMonths'];
+        $percent = $sub['discountPercent'];
+        $note = $months ? "Plan: $months months, $percent% off. Charge " . Repo::countPayments($sub['id']) . " of $months." : '';
+        return [
+            'lineItems' => $lineItems,
+            'discountPaise' => $discount,
+            'discountCode' => $months ? "SUBSCRIPTION-{$months}M-{$percent}OFF" : 'SUBSCRIPTION',
+            'noteExtra' => $note,
+        ];
     }
 }

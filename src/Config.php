@@ -29,6 +29,12 @@ final class Config
         return (int) (self::$values[$key] ?? 0);
     }
 
+    /** @return array<int, int> plan length in months => discount percent */
+    public static function subscriptionPlans(): array
+    {
+        return self::$values['SUBSCRIPTION_PLANS'] ?? [];
+    }
+
     public static function isProduction(): bool
     {
         return (self::$values['APP_ENV'] ?? null) === 'production';
@@ -96,6 +102,19 @@ final class Config
         $v['RAZORPAY_WEBHOOK_SECRET'] = $required('RAZORPAY_WEBHOOK_SECRET');
         // Number of billing cycles a new subscription runs for (Razorpay requires one).
         $v['SUBSCRIPTION_TOTAL_COUNT'] = $integer('SUBSCRIPTION_TOTAL_COUNT', 12, 1, 1000);
+
+        // Basket plans: months => discount %. The storefront shows the same numbers, but the server
+        // only trusts this list when it prices a basket.
+        $plans = [];
+        foreach (explode(',', $raw('SUBSCRIPTION_PLANS') ?? '3:15,6:30,12:40') as $pair) {
+            if (!preg_match('/^\s*(\d{1,3})\s*:\s*(\d{1,2})\s*$/', $pair, $m) || (int) $m[1] < 1 || (int) $m[1] > 120) {
+                $errors[] = 'SUBSCRIPTION_PLANS: must look like 3:15,6:30,12:40 (months:discount%)';
+                $plans = [];
+                break;
+            }
+            $plans[(int) $m[1]] = (int) $m[2];
+        }
+        $v['SUBSCRIPTION_PLANS'] = $plans;
 
         $databaseUrl = $required('DATABASE_URL');
         if ($databaseUrl !== null) {

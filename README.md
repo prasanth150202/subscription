@@ -56,6 +56,30 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | POST | `/webhooks/razorpay` | Razorpay webhooks |
 | GET | `/admin` | Admin page (HTTP Basic auth, password `ADMIN_PASSWORD`) |
 
+### Basket subscriptions
+
+`POST /api/subscriptions` with an `items` list starts a basket subscription: several products, one monthly charge, one Shopify order per charge with every product.
+
+```json
+{
+  "items": [
+    { "shopifyVariantId": "45170481201175", "quantity": 1 },
+    { "shopifyVariantId": "45178053328919", "quantity": 2 }
+  ],
+  "planMonths": 6,
+  "discountPercent": 30,
+  "expectedMonthlyAmount": 251297,
+  "name": "Priya Kumar", "email": "priya@example.com", "phone": "9876543210",
+  "shippingAddress": { "address1": "12 MG Road", "address2": "", "city": "Chennai", "provinceCode": "TN", "zip": "600001" }
+}
+```
+
+- The server prices each line from Shopify and applies the discount for `planMonths` from `SUBSCRIPTION_PLANS` (default `3:15,6:30,12:40`). Monthly amount = `round(basket total × (100 − discount) / 100)`, in paise.
+- `discountPercent` and `expectedMonthlyAmount` are optional cross-checks. A different discount gives 400, a different amount gives 409 with the server's `monthlyAmount`, so the page can ask the customer to refresh.
+- The server creates (or reuses) a Razorpay monthly plan for that amount, and the subscription runs for `planMonths` charges.
+- Each order lists every product at the price locked in at signup, with the plan discount as a discount code (`SUBSCRIPTION-6M-30OFF`), so the order total equals the amount charged.
+- Without `items`, the request is the original single-product one (`planId` + `shopifyVariantId`).
+
 ## Layout
 
 - `public/index.php`: front controller and routes
