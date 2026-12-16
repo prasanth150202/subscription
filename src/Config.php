@@ -112,7 +112,20 @@ final class Config
             $errors[] = 'SHOPIFY_STORE_DOMAIN: must look like your-store.myshopify.com';
         }
         $v['SHOPIFY_STORE_DOMAIN'] = $domain;
-        $v['SHOPIFY_ADMIN_TOKEN'] = $required('SHOPIFY_ADMIN_TOKEN');
+
+        // Dev Dashboard apps: with the app's client ID and secret, the app fetches and renews its own
+        // access token (they last 24 hours). Otherwise a fixed SHOPIFY_ADMIN_TOKEN is needed.
+        $clientId = $raw('SHOPIFY_CLIENT_ID');
+        $clientSecret = $raw('SHOPIFY_CLIENT_SECRET');
+        if (($clientId === null) !== ($clientSecret === null)) {
+            $errors[] = 'SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET: set both, or neither';
+        }
+        $v['SHOPIFY_CLIENT_ID'] = $clientId;
+        $v['SHOPIFY_CLIENT_SECRET'] = $clientSecret;
+        $v['SHOPIFY_ADMIN_TOKEN'] = $clientId !== null && $clientSecret !== null
+            ? $raw('SHOPIFY_ADMIN_TOKEN')
+            : $required('SHOPIFY_ADMIN_TOKEN', 'is required (or set SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET)');
+        $v['SHOPIFY_TOKEN_CACHE'] = $raw('SHOPIFY_TOKEN_CACHE') ?? $root . '/storage/cache/shopify-token.json';
         $v['SHOPIFY_API_VERSION'] = $raw('SHOPIFY_API_VERSION') ?? '2025-10';
 
         $storeUrl = $raw('STORE_URL');

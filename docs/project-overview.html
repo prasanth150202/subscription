@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subscriptions app project overview</title>
+<meta name="claude:search" content="A project document and learning guide for a Razorpay subscriptions and Shopify orders app written in plain PHP. It explains the key ideas (plans, mandates, webhooks, signatures, the daily check), walks through how data moves step by step during sign-up, monthly renewal, failures and cancellation, and compares the current test setup with how it will run live. Also records the build, tests, problems and remaining launch steps, like a status report and runbook.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#e4f3f8);--soft:light-dark(#3b5965,#9fc0cc);--panel:light-dark(#ffffff,#0c3242);--line:light-dark(#b9dbe6,#1d4c5e);--hot:#ff2e7e;--ok:light-dark(#0b7a55,#4fd1a0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.1;margin:0 0 .5em}
+h1{font-size:clamp(32px,5vw,52px);font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);font-weight:700;margin-top:0}
+h3{font-size:19px;font-weight:700;margin-top:1.6em}
+p,li{max-width:72ch}
+a{color:inherit;text-decoration-color:var(--hot);text-underline-offset:3px}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0}
+pre code{border:0;padding:0;background:none}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin:0 auto}
+.alt{background:var(--panel)}
+.alt code,.alt pre,.alt .wrap,.alt .card,.alt .step{background:var(--bg)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(24px,4vw,56px);align-items:start}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+.lead{font-size:18px;color:var(--soft)}
+.next{border-left:4px solid var(--hot);padding:12px 16px;background:var(--panel);border-radius:0 8px 8px 0;margin-top:20px}
+.next b{display:block;font-family:"Space Grotesk",sans-serif;font-size:19px;margin-bottom:4px}
+nav.scroll{display:flex;gap:6px 18px;flex-wrap:nowrap;overflow-x:auto;padding:12px 0 4px;margin-top:24px;border-top:1px solid var(--line)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--soft);font-weight:600;font-size:14px;padding:8px 0}
+nav.scroll a:hover,nav.scroll a:focus-visible{color:var(--ink);text-decoration:underline}
+.track{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.track li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;max-width:none}
+.dot{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff}
+.done .dot{background:var(--ok)}
+.now{box-shadow:0 0 0 2px var(--hot) inset;border-color:var(--hot)!important}
+.now .dot{background:var(--hot)}
+.todo .dot{border:2px solid var(--line)}
+.todo{color:var(--soft)}
+.tag{font-size:13px;font-weight:600;color:var(--soft)}
+.now .tag{color:var(--hot)}
+.meter{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:6px 0 14px}
+.meter i{display:block;height:100%;background:var(--ok)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 40px}
+@media(max-width:760px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card b{font-family:"Space Grotesk",sans-serif;font-size:17px;display:block;margin-bottom:4px}
+.card p{margin:0;font-size:15px}
+.card .eg{color:var(--soft);font-size:14px;margin-top:6px}
+.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:"Space Grotesk",sans-serif;font-weight:700}
+tr:last-child td{border-bottom:0}
+.actors{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;padding:0;list-style:none}
+.actors li{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:30px;padding:6px 14px 6px 8px;font-weight:600;font-size:14px}
+.chip{display:inline-block;width:14px;height:14px;border-radius:50%;flex:none}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.step{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.num{font:700 24px/1 "Space Grotesk",sans-serif;color:var(--hot);padding-top:2px}
+.route{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-weight:600;font-size:14px;margin-bottom:4px}
+.who{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 6px;border-radius:20px;border:1px solid var(--line)}
+.arrow{color:var(--soft)}
+.step p{margin:0;font-size:15px}
+.data{color:var(--soft);font-size:14px;margin-top:4px!important}
+.store{display:inline-block;font-size:13px;font-weight:600;color:var(--ok);margin-top:4px}
+.flowtabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+.flowtabs button{min-height:44px}
+.flowtabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.flowintro{margin:0 0 14px;color:var(--soft)}
+.issue{border-top:1px solid var(--line);padding:14px 0}
+.issue:first-child{border-top:0}
+.issue b{font-family:"Space Grotesk",sans-serif;font-size:17px}
+.issue p{margin:.3em 0 0}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:20px;border:1px solid currentColor;margin-left:6px;vertical-align:2px}
+.p-ok{color:var(--ok)}.p-open{color:var(--hot)}
+.check{list-style:none;padding:0;margin:0}
+.check li{padding:7px 0 7px 30px;position:relative;border-bottom:1px solid var(--line);max-width:none}
+.check li::before{content:"";position:absolute;left:0;top:10px;width:18px;height:18px;border:2px solid var(--soft);border-radius:4px}
+.codehead{display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px;gap:12px}
+.codehead span{font-weight:600}
+button{font:600 14px Inter,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.foot{font-size:14px;color:var(--soft)}
+.vs td:nth-child(2){color:var(--soft)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:calc(8em + 12px);text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.step{grid-template-columns:32px minmax(0,1fr)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="in hero">
+  <div>
+   <h1>Subscriptions app: payments turn into Shopify orders, but webhooks still need fixing</h1>
+   <p class="lead">The app has been rewritten in PHP and tested end to end in Razorpay Test Mode: four test customers subscribed and paid, and each payment became a paid Shopify order (#1002 to #1005). All four orders were created by the app's daily check, not by Razorpay's instant notifications (webhooks), because Razorpay is not delivering webhooks to the app yet.</p>
+   <div class="next">
+    <b>Your next action</b>
+    Find out why Razorpay isn't delivering webhooks. Temporarily point the test webhook at a request-inspector address (such as webhook.site), pay one more test subscription, and see whether anything arrives. Then switch it back.
+   </div>
+   <p class="foot" style="margin-top:14px">Status as of 16 December 2026. No passwords, keys or tokens appear in this document. They are kept only in the <code>.env</code> file.</p>
+  </div>
+  <div>
+   <h3 style="margin-top:0">Progress to launch</h3>
+   <div class="meter" role="img" aria-label="11 of 15 steps done"><i style="width:73%"></i></div>
+   <ol class="track" id="track"></ol>
+  </div>
+ </div>
+ <div class="in">
+  <nav class="scroll" aria-label="Sections">
+   <a href="#concepts">Key ideas</a><a href="#flow">How data flows</a><a href="#where">Where data lives</a><a href="#live">Test vs live</a><a href="#security">Security</a><a href="#tests">Test results</a><a href="#built">What was built</a><a href="#setup">Setup</a><a href="#issues">Problems</a><a href="#plan">Remaining plan</a><a href="#golive">Go-live checklist</a><a href="#run">How to run</a>
+  </nav>
+ </div>
+</header>
+
+<section class="band alt" id="concepts">
+ <div class="in">
+  <h2>Twelve ideas explain the whole system</h2>
+  <p>Learn these first. Every flow below is built from them.</p>
+  <div class="cards" id="cards"></div>
+ </div>
+</section>
+
+<section class="band" id="flow">
+ <div class="in">
+  <h2>How data moves, step by step</h2>
+  <p>Six parties take part. Each step shows who sends what to whom, and what gets saved where. Pick a flow:</p>
+  <ul class="actors" id="actors"></ul>
+  <div class="flowtabs" role="tablist" id="tabs"></div>
+  <p class="flowintro" id="fintro"></p>
+  <ol class="steps" id="steps"></ol>
+ </div>
+</section>
+
+<section class="band alt" id="where">
+ <div class="in">
+  <h2>Each piece of data has one home</h2>
+  <p>Card numbers and bank details never touch your app or database. Razorpay keeps them. Your app only stores IDs that point to them.</p>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Place</th><th>What it holds</th><th>Who writes it</th></tr></thead>
+   <tbody id="whereT"></tbody>
+  </table></div>
+  <h3>Your database tables (Supabase)</h3>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Table</th><th>One row per</th><th>Important columns</th></tr></thead>
+   <tbody id="tablesT"></tbody>
+  </table></div>
+  <h3>A subscription's life, as its status</h3>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Status</th><th>Meaning</th><th>What moves it there</th></tr></thead>
+   <tbody id="statusT"></tbody>
+  </table></div>
+ </div>
+</section>
+
+<section class="band" id="live">
+ <div class="in">
+  <h2>Live works the same way, with real money and a fixed address</h2>
+  <p>The code and the data flow do not change when you go live. What changes is where the app runs, which keys it uses, and that customers start from a button on your store instead of a test command.</p>
+  <div class="wrap"><table class="stack vs">
+   <thead><tr><th>Part</th><th>Today (test)</th><th>Live</th></tr></thead>
+   <tbody id="vsT"></tbody>
+  </table></div>
+  <h3>A live customer's month, in plain words</h3>
+  <ol class="steps" id="liveStory"></ol>
+ </div>
+</section>
+
+<section class="band alt" id="security">
+ <div class="in">
+  <h2>Every request is checked before anything is trusted</h2>
+  <div class="cards" id="sec"></div>
+ </div>
+</section>
+
+<section class="band" id="tests">
+ <div class="in">
+  <h2>Four real test payments, four paid orders</h2>
+  <p>All on plan <code>plan_UCQbmQLFXCgOkI</code> (₹989.99 monthly) for Rosy Shimmer, paid with Razorpay's test card. Next charge for each: about one month after sign-up.</p>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Customer</th><th>Subscription</th><th>Shopify order</th><th>Created by</th></tr></thead>
+   <tbody id="runs"></tbody>
+  </table></div>
+  <div class="grid2" style="margin-top:8px">
+   <div>
+    <h3>Checked on a temporary local database</h3>
+    <ul class="check" id="t1"></ul>
+   </div>
+   <div>
+    <h3>Checked against the real services</h3>
+    <ul class="check" id="t2"></ul>
+    <p class="foot">Not yet working: webhook delivery from Razorpay. The code was run on PHP 8.4 only; PHP 8.1 is the stated minimum but was not tested.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt" id="built">
+ <div class="in">
+  <h2>The Node.js app was rewritten as plain PHP with no framework</h2>
+  <p>All features were kept: the same database tables, endpoints, webhook handling, admin page, emails and daily job. The original Node code is kept in <code>legacy-node/</code>.</p>
+  <div class="grid2">
+   <div>
+    <h3>What each Node part became</h3>
+    <div class="wrap"><table class="stack">
+     <thead><tr><th>Node.js</th><th>PHP replacement</th></tr></thead>
+     <tbody id="map"></tbody>
+    </table></div>
+   </div>
+   <div>
+    <h3>Endpoints</h3>
+    <div class="wrap"><table class="stack">
+     <thead><tr><th>Path</th><th>Purpose</th></tr></thead>
+     <tbody id="eps"></tbody>
+    </table></div>
+   </div>
+  </div>
+  <h3>Project layout</h3>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Folder</th><th>Contents</th></tr></thead>
+   <tbody id="lay"></tbody>
+  </table></div>
+ </div>
+</section>
+
+<section class="band" id="setup">
+ <div class="in">
+  <h2>What is set up today</h2>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Part</th><th>Details</th><th>Status</th></tr></thead>
+   <tbody id="setupT"></tbody>
+  </table></div>
+  <h3>Settings in .env</h3>
+  <p>Required settings are all filled in. Still blank: <code>SMTP_*</code>, <code>EMAIL_FROM</code> and <code>ADMIN_EMAIL</code>, so emails are written to the log instead of sent. <code>APP_ENV</code> is unset, so the app runs in development mode.</p>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Setting</th><th>What it is</th></tr></thead>
+   <tbody id="envT"></tbody>
+  </table></div>
+ </div>
+</section>
+
+<section class="band alt" id="issues">
+ <div class="in">
+  <h2>Problems we hit and what was decided</h2>
+  <div id="iss"></div>
+ </div>
+</section>
+
+<section class="band" id="plan">
+ <div class="in">
+  <h2>Five steps remain before the first real customer</h2>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Step</th><th>What to do</th><th>Who</th></tr></thead>
+   <tbody id="planT"></tbody>
+  </table></div>
+  <h3>Products that can be subscribed to today</h3>
+  <p>Active in Shopify and available for sale. A Razorpay plan must use exactly the same amount.</p>
+  <div class="wrap"><table class="stack">
+   <thead><tr><th>Product</th><th>Variant ID</th><th>Price (plan amount)</th></tr></thead>
+   <tbody id="prod"></tbody>
+  </table></div>
+ </div>
+</section>
+
+<section class="band alt" id="golive">
+ <div class="in">
+  <h2>Go-live checklist</h2>
+  <ul class="check" id="liveL"></ul>
+ </div>
+</section>
+
+<section class="band" id="run">
+ <div class="in">
+  <h2>How to run it</h2>
+  <p>If <code>php</code> is "not recognized", restart VS Code once so the terminal picks up the new PATH.</p>
+  <div id="cmds"></div>
+  <p class="foot" style="margin-top:24px">Full setup notes are in <code>README.md</code> in the project folder.</p>
+ </div>
+</section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const rows=(id,data)=>{$(id).innerHTML=data.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')};
+const li=(id,a)=>{$(id).innerHTML=a.map(x=>'<li>'+x+'</li>').join('')};
+
+const track=[
+ ['done','Rewrite the app in PHP'],['done','Install PHP 8.4 and test locally'],['done','Adapt to Supabase and create tables'],
+ ['done','Shopify app and access token'],['done','Public URL through Cloudflare tunnel'],['done','Fill in .env settings'],
+ ['done','Health check and admin login'],['done','Razorpay test keys and ₹989.99 plan'],['done','4 test payments → 4 paid Shopify orders'],
+ ['done','Daily check recovers missed payments'],['done','Shopify token auto-renewal built'],['now','Get Razorpay webhooks delivered'],
+ ['todo','Subscribe button on the storefront'],['todo','Hosting, cron and email'],['todo','Live keys and launch']
+];
+$('track').innerHTML=track.map(([s,t])=>`<li class="${s}"><span class="dot">${s==='done'?'✓':''}</span><span>${esc(t)}</span><span class="tag">${s==='done'?'Done':s==='now'?'Next':'To do'}</span></li>`).join('');
+
+const cards=[
+ ['Plan','A price and a billing period stored in Razorpay, such as ₹989.99 every month. Many customers can share one plan.','Yours: plan_UCQbmQLFXCgOkI, ₹989.99 monthly'],
+ ['Subscription','One customer signed up to one plan. Razorpay charges it on schedule, up to a set number of times (12 here).','Example: sub_UCQcJ5Xw4JttxZ for Test Customer'],
+ ['Mandate','The customer\'s permission, given once at checkout with their bank\'s OTP, for Razorpay to charge them again later without asking.','This is why renewals need no customer action'],
+ ['Invoice and payment','Each billing cycle Razorpay creates an invoice. When it is paid, there is a payment (pay_…) for that amount.','inv_UCQcJhnzQ78YuS paid by pay_UCQlvYrLrKelVB'],
+ ['Variant','The exact Shopify item a customer buys: a product in one size or colour, with its own ID and price.','Rosy Shimmer is variant 45170481201175'],
+ ['Price match','The app only starts a subscription when the plan amount equals the variant price exactly, so no one can subscribe for less.','The ₹2 plan was refused for a ₹989.99 product'],
+ ['Webhook','A message Razorpay sends to your app the moment something happens, such as "subscription charged". It makes orders appear within seconds.','Sent to /webhooks/razorpay'],
+ ['Signature','A code calculated from the message and a shared secret (HMAC-SHA256). If it does not match, the app rejects the message as fake.','Webhook secret and key secret, both in .env'],
+ ['Idempotency','Doing the same thing twice has no extra effect. Razorpay may resend a webhook; the app records each event and payment ID once, and a lock stops duplicate orders.','webhook_event and payment tables'],
+ ['Daily check','A scheduled safety net. It asks Razorpay for the truth, fixes statuses, and creates any orders that webhooks missed.','It created orders #1002 to #1005'],
+ ['Shopify Admin API','How the app talks to your store: look up a variant, find or create the customer, and create a paid order. Needs an access token with the right scopes.','Tokens last 24 hours; the app renews them itself'],
+ ['Tunnel','A temporary public address that forwards to the app on your PC, so Razorpay can reach it during testing. Live hosting replaces it.','https://medium-tune-bid-output.trycloudflare.com']
+];
+$('cards').innerHTML=cards.map(([t,d,e])=>`<div class="card"><b>${esc(t)}</b><p>${esc(d)}</p><p class="eg">${esc(e)}</p></div>`).join('');
+
+const A={c:['Customer','#ff2e7e'],s:['Storefront','#f2a33a'],a:['Your app','#1f8fd6'],r:['Razorpay','#3a55e0'],d:['Supabase','#0b9a6a'],h:['Shopify','#7a4fd6']};
+$('actors').innerHTML=Object.values(A).map(([n,c])=>`<li><span class="chip" style="background:${c}"></span>${n}</li>`).join('');
+const who=k=>`<span class="who"><span class="chip" style="background:${A[k][1]}"></span>${A[k][0]}</span>`;
+
+const flows={
+ signup:{name:'Sign-up and first payment',intro:'Happens once per customer. Steps 9 to 13 are what webhooks do instantly; today the daily check does them instead.',steps:[
+  ['c','s','Customer picks a product and fills in the Subscribe form.','Name, email, phone, shipping address.'],
+  ['s','a','The storefront sends the form to POST /api/subscriptions.','planId, shopifyVariantId, customer details. The app checks the request comes from your store (CORS), is not too frequent (rate limit), and every field is valid.'],
+  ['a','r','The app fetches the plan from Razorpay.','Plan amount and currency, for example 98999 paise in INR.'],
+  ['a','h','The app fetches the variant from Shopify and compares prices.','Variant price ₹989.99 and whether it is available. If plan amount ≠ price, it stops with "This plan does not match the selected product".'],
+  ['a','r','The app creates the subscription in Razorpay.','plan_id, total_count 12, notes (email, variant). Razorpay returns sub_… and a payment link.'],
+  ['a','d','The app saves the subscription.','New row in subscription with status "created".','subscription table'],
+  ['a','s','The app returns the Checkout settings to the storefront.','Key ID, subscription ID, product name, prefilled name, email and phone, and the callback URL.'],
+  ['c','r','Razorpay Checkout opens; the customer pays and approves the mandate.','Card or UPI details go straight to Razorpay, never to your app. Razorpay charges the first amount and saves the mandate.'],
+  ['r','a','Razorpay sends the browser back to /api/subscriptions/callback.','Payment ID, subscription ID and a signature. The app checks the signature with the key secret, then updates the status.','subscription.status'],
+  ['r','a','Webhook: subscription.activated.','The app checks the webhook signature, records the event ID so a repeat is ignored, sets status "active" and the next charge date, and sends a welcome email.','webhook_event, subscription'],
+  ['r','a','Webhook: subscription.charged, with the payment.','Payment ID and amount. The app adds a payment row (once only).','payment table'],
+  ['a','h','The app finds or creates the Shopify customer, then creates the order.','Customer by email, the variant, quantity 1, shipping address, marked PAID with the amount. A database lock stops two orders for one payment.','Shopify order'],
+  ['a','d','The app saves the order on the payment and emails the customer.','shopifyOrderId and order name (#1002…) on the payment row. Email: "Payment received: order #…".','payment table']
+ ]},
+ renew:{name:'Monthly renewal',intro:'No customer action. Razorpay charges the saved mandate on the next charge date.',steps:[
+  ['r','c','On the charge date, Razorpay charges the customer\'s saved mandate.','Amount from the plan. The customer may get a bank notification.'],
+  ['r','a','Webhook: subscription.charged.','New payment ID. The app checks the signature and skips it if the event was already handled.','webhook_event'],
+  ['a','d','The app adds the payment and updates the next charge date.','New payment row; subscription.nextChargeAt moves one month on.','payment, subscription'],
+  ['a','h','The app creates a new paid Shopify order for this month.','Same customer, variant and address as the sign-up.','Shopify order'],
+  ['a','c','The customer gets an email with the order number.','Sent through SMTP when it is set up.'],
+  ['h','c','You fulfil and ship the order from Shopify as usual.','Normal Shopify fulfilment.']
+ ]},
+ fail:{name:'Payment fails',intro:'For example, the card expired or the bank declined the charge.',steps:[
+  ['r','c','The charge fails. Razorpay retries it over the next days.','No money taken, no payment row.'],
+  ['r','a','Webhook: subscription.pending.','The app sets status "pending", emails the customer to fix their payment method, and alerts the admin.','subscription.status'],
+  ['r','a','If a retry succeeds: subscription.charged, then everything as in a renewal.','Status returns to "active" and the order is created.'],
+  ['r','a','If all retries fail: subscription.halted.','Status "halted"; customer and admin are emailed. No more charges until the customer updates their payment method.','subscription.status']
+ ]},
+ cancel:{name:'Cancellation',intro:'You cancel a subscription from the admin page. The customer can also ask you to.',steps:[
+  ['a','r','You click Cancel on /admin. The app asks Razorpay to cancel.','Subscription ID. Only works with the admin password, from the same site.'],
+  ['r','a','Webhook: subscription.cancelled.','The app sets status "cancelled" and emails the customer.','subscription.status'],
+  ['r','c','No more charges are made.','Past orders stay in Shopify.']
+ ]},
+ daily:{name:'Daily check (safety net)',intro:'Runs every day at 03:30 from cron, or when you press the button on /admin. This is how orders #1002 to #1005 were made.',steps:[
+  ['a','d','The app loads every subscription that is not finished.','Statuses like created, authenticated, active, pending, halted.'],
+  ['a','r','For each one, the app fetches the subscription and its invoices from Razorpay.','The real status, next charge date and every paid invoice.'],
+  ['a','d','It fixes the status and adds any paid payment it never heard about.','"missedPayments" counts these.','subscription, payment'],
+  ['a','h','It creates a Shopify order for every payment without one.','"ordersCreated" counts these. A failed order is retried on the next run.','Shopify order'],
+  ['a','c','It emails the admin a summary if something needs attention.','Errors and subscriptions that are pending or halted.']
+ ]}
+};
+const keys=Object.keys(flows);
+$('tabs').innerHTML=keys.map((k,i)=>`<button type="button" role="tab" id="tab-${k}" data-k="${k}" aria-selected="${i===0}">${esc(flows[k].name)}</button>`).join('');
+const show=k=>{
+ const f=flows[k];
+ for(const b of $('tabs').children)b.setAttribute('aria-selected',b.dataset.k===k);
+ $('fintro').textContent=f.intro;
+ $('steps').innerHTML=f.steps.map(([a,b,t,d,s],i)=>`<li class="step"><span class="num">${i+1}</span><div><div class="route">${who(a)}<span class="arrow">→</span>${who(b)}</div><p>${esc(t)}</p><p class="data">${esc(d)}</p>${s?`<span class="store">Saved in: ${esc(s)}</span>`:''}</div></li>`).join('');
+};
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.k)});
+$('tabs').addEventListener('keydown',e=>{if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft')return;const i=keys.indexOf(document.activeElement.dataset.k);if(i<0)return;const n=keys[(i+(e.key==='ArrowRight'?1:keys.length-1))%keys.length];$('tab-'+n).focus();show(n)});
+show('signup');
+
+rows('whereT',[
+ ['Razorpay','Plans, customers, card and UPI mandates, subscriptions, invoices, payments, the real money','Razorpay, when the customer pays'],
+ ['Supabase (your database)','Your copy of each subscription and payment, which Shopify order belongs to which payment, handled webhook IDs','Your app only'],
+ ['Shopify','Products and prices, customers, orders you ship','You (products) and the app (customers, orders)'],
+ ['.env file','Passwords, API keys, tokens and addresses the app needs','You'],
+ ['storage/logs/app.log','A diary of what the app did: subscriptions, orders, emails, errors. Secrets are blanked out','Your app']
+]);
+rows('tablesT',[
+ ['<code>subscription</code>','Customer sign-up','razorpaySubscriptionId, planId, shopifyVariantId, name, email, phone, shippingAddress, status, nextChargeAt'],
+ ['<code>payment</code>','Successful charge','razorpayPaymentId (unique), amountPaise, status, shopifyOrderId, shopifyOrderName, paidAt'],
+ ['<code>webhook_event</code>','Webhook already handled','eventId (unique), event name, so repeats are ignored'],
+ ['<code>php_migration</code>','Database change applied','Which migration files have run']
+]);
+rows('statusT',[
+ ['<code>created</code>','Made by the app; customer has not paid yet','Step 6 of sign-up'],
+ ['<code>authenticated</code>','Mandate approved, first charge not taken yet','Checkout callback'],
+ ['<code>active</code>','Paying normally','subscription.activated or .charged'],
+ ['<code>pending</code>','A charge failed; Razorpay is retrying','subscription.pending'],
+ ['<code>halted</code>','All retries failed; charging stopped','subscription.halted'],
+ ['<code>cancelled</code>','Stopped by you','subscription.cancelled'],
+ ['<code>completed</code>','All 12 charges done','Razorpay, after the last cycle']
+]);
+
+rows('vsT',[
+ ['Where the app runs','Your PC (<code>php -S</code>), only while it is on','A web host or server with PHP, always on'],
+ ['Public address','Cloudflare quick tunnel; changes on every restart','Your own domain with HTTPS, for example a subdomain of your store'],
+ ['Razorpay','Test keys, test cards, no real money','Live keys after Razorpay activates your account, real charges and mandates'],
+ ['Plans and webhook','Test-mode plan and webhook','Recreated in Live mode, with a new webhook secret'],
+ ['Who starts a sign-up','I send the request with a test command','The customer clicks Subscribe on your store'],
+ ['Shopify token','Renewed by the app once the client ID and secret are in .env','The same'],
+ ['Emails','Written to the log only','Sent through an SMTP provider'],
+ ['Daily check','Run by hand','Cron at 03:30 every day'],
+ ['APP_ENV','development','production'],
+ ['Database','Supabase with test rows','Supabase, test rows cleared or a separate live project']
+]);
+const story=[
+ ['c','s','Day 1: Priya visits your store and clicks Subscribe on Rosy Shimmer.','She fills in her details on your product page.'],
+ ['c','r','She pays ₹989.99 in Razorpay Checkout and approves the mandate with her bank OTP.','Real money moves to your Razorpay account.'],
+ ['r','a','Seconds later, Razorpay\'s webhooks reach your app at its fixed address.','activated, then charged.'],
+ ['a','h','Order #… appears in Shopify, already paid. Priya gets an email.','You pack and ship it.'],
+ ['r','a','Day 31: Razorpay charges her again, automatically. The same webhook creates the next order.','Repeats every month, up to 12 times.'],
+ ['a','d','Each night at 03:30 the daily check confirms everything matches Razorpay.','Anything a webhook missed gets fixed and reported to you.']
+];
+$('liveStory').innerHTML=story.map(([a,b,t,d],i)=>`<li class="step"><span class="num">${i+1}</span><div><div class="route">${who(a)}<span class="arrow">→</span>${who(b)}</div><p>${esc(t)}</p><p class="data">${esc(d)}</p></div></li>`).join('');
+
+const sec=[
+ ['Webhook signature','Every webhook carries a signature made with the webhook secret. A missing or wrong signature gets HTTP 400 and is logged as rejected.'],
+ ['Checkout signature','The return from Checkout is signed with your key secret, so nobody can fake a "paid" message.'],
+ ['Price match','The plan amount must equal the Shopify price, checked on every sign-up.'],
+ ['No card data','Card and UPI details stay with Razorpay. Your app never sees them.'],
+ ['Admin password','/admin needs ADMIN_PASSWORD. Buttons only work from the same site, so another site cannot press them for you.'],
+ ['CORS and rate limits','Only your store can call /api, and each visitor has a limit (20 sign-ups per 15 minutes).'],
+ ['Row-level security','Supabase\'s public API cannot read your tables; only the app\'s own database login can.'],
+ ['Secrets out of logs','Anything that looks like a password, secret or token is blanked out before it is logged.']
+];
+$('sec').innerHTML=sec.map(([t,d])=>`<div class="card"><b>${esc(t)}</b><p>${esc(d)}</p></div>`).join('');
+
+rows('runs',[
+ ['Test Customer','<code>sub_UCQcJ5Xw4JttxZ</code>','#1002, paid ₹989.99','Daily check (webhook went to an old tunnel)'],
+ ['Test Customer Two','<code>sub_UCQvsrzdNU9kPX</code>','#1003, paid ₹989.99','Daily check (no webhook arrived)'],
+ ['Test Customer Three','<code>sub_UCR0d1Tfst1b5h</code>','#1004, paid ₹989.99','Daily check (no webhook arrived)'],
+ ['Test Customer Four','<code>sub_UCRClIrW8gR5lk</code>','#1005, paid ₹989.99','Daily check (no webhook arrived)']
+]);
+li('t1',[
+ 'Security headers, CORS, 404 and rate limits',
+ 'Input validation and bad-JSON errors',
+ 'Payment and callback signatures, valid and invalid',
+ 'Webhooks: activated, charged, halted, duplicates, unknown subscriptions',
+ 'A failed Shopify order leaves the event open for retry, without a duplicate payment',
+ 'Admin login, wrong password, cross-site block, cancel and daily check'
+]);
+li('t2',[
+ 'Supabase tables with row-level security; all queries work through the pooler',
+ '<code>/health</code> through the tunnel: database connected',
+ 'Admin: 401 without password, 200 with it',
+ 'Shopify token reads the store and has every scope needed',
+ 'Plan amount ≠ product price is refused',
+ 'Sign-up, payment, status sync and paid Shopify order, four times',
+ 'The webhook URL is reachable from the internet (a test request was received and rejected for having no signature)'
+]);
+
+rows('map',[
+ ['Express 5 server','<code>public/index.php</code> front controller and route table'],
+ ['TypeORM + Postgres','PDO queries in <code>src/Repo.php</code>, SQL migrations'],
+ ['Razorpay SDK','REST calls with curl in <code>Services/Razorpay.php</code>'],
+ ['Shopify GraphQL client','curl GraphQL in <code>Services/Shopify.php</code>'],
+ ['nodemailer','Small built-in SMTP client'],
+ ['node-cron','System cron running <code>bin/daily-check.php</code>'],
+ ['zod','<code>Config.php</code> and <code>Http/Fields.php</code> validation'],
+ ['pino','JSON lines in <code>storage/logs/app.log</code>'],
+ ['helmet, cors, rate-limit','<code>Http/Security.php</code>']
+]);
+rows('eps',[
+ ['<code>GET /health</code>','App and database status'],
+ ['<code>POST /api/subscriptions</code>','Start a subscription, get the Checkout settings'],
+ ['<code>/api/subscriptions/callback</code>','Where Checkout returns the customer'],
+ ['<code>POST /api/create-order</code>','One-time payment order'],
+ ['<code>POST /api/verify-payment</code>','Check a one-time payment signature'],
+ ['<code>POST /webhooks/razorpay</code>','Razorpay events (signed)'],
+ ['<code>/admin</code>','Subscriptions, cancel, run the daily check (password)'],
+ ['<code>/admin/api/*</code>','The same data as JSON']
+]);
+rows('lay',[
+ ['<code>public/</code>','Web root: <code>index.php</code>, <code>checkout.html</code>, <code>.htaccess</code>'],
+ ['<code>src/</code>','Config, Db, Repo, Logger, <code>Http/</code>, <code>Routes/</code>, <code>Services/</code>, <code>Jobs/</code>'],
+ ['<code>bin/</code>','<code>migrate.php</code> (tables), <code>daily-check.php</code> (cron job)'],
+ ['<code>migrations/</code>','<code>001_init.sql</code>, <code>002_enable_rls.sql</code>'],
+ ['<code>storage/</code>','Logs and rate-limit counters'],
+ ['<code>legacy-node/</code>','The original Node.js app'],
+ ['<code>docs/</code>','This document']
+]);
+
+const ok='<span class="pill p-ok">Done</span>',open='<span class="pill p-open">Open</span>';
+rows('setupT',[
+ ['PHP','PHP 8.4 via winget; <code>php.ini</code> enables curl, openssl, mbstring, pdo_pgsql and a CA bundle. No XAMPP needed',ok],
+ ['Supabase','Transaction pooler (port 6543) with SSL; prepared statements off for the pooler; row-level security on all tables',ok],
+ ['Shopify app','Installed on <code>tech-demo-new.myshopify.com</code> with read_products, read_customers, write_customers, read_orders, write_orders',ok],
+ ['Shopify token','Automatic renewal built: with <code>SHOPIFY_CLIENT_ID</code> and <code>SHOPIFY_CLIENT_SECRET</code> in .env, the app fetches a token, caches it in <code>storage/cache/</code>, and renews it 5 minutes before expiry or when Shopify rejects it. Until those are added, the hand-fetched token is used and expires around the evening of 16 December',open],
+ ['Tunnel','<code>https://medium-tune-bid-output.trycloudflare.com</code>. The first tunnel expired and was replaced',ok],
+ ['Razorpay','Test key <code>rzp_test_UCIJLQ43NpmASp</code> (the account with the plans). Plan <code>plan_UCQbmQLFXCgOkI</code>, ₹989.99 monthly',ok],
+ ['Razorpay webhook','Set to the tunnel URL in Test Mode, but no deliveries reach the app',open],
+ ['Email','SMTP not set up; emails go to the log',open]
+]);
+rows('envT',[
+ ['<code>DATABASE_URL</code>','Supabase connection'],
+ ['<code>RAZORPAY_KEY_ID</code> / <code>_SECRET</code>','Razorpay test API keys'],
+ ['<code>RAZORPAY_WEBHOOK_SECRET</code>','Must equal the secret on the Razorpay webhook'],
+ ['<code>SHOPIFY_STORE_DOMAIN</code>','<code>tech-demo-new.myshopify.com</code>'],
+ ['<code>SHOPIFY_CLIENT_ID</code> / <code>_SECRET</code>','Shopify app credentials; the app uses them to renew its token (to be added)'],
+ ['<code>SHOPIFY_ADMIN_TOKEN</code>','Fixed token, only used when the client ID and secret are not set'],
+ ['<code>STORE_URL</code>','Your store address, allowed to call the API'],
+ ['<code>APP_URL</code>','The app\'s public address (the tunnel today)'],
+ ['<code>ADMIN_PASSWORD</code>','Password for /admin'],
+ ['<code>PORT</code>','3000']
+]);
+
+const iss=[
+ ['Razorpay webhooks not delivered','For three test payments, the webhook settings looked right (Test Mode, correct account, tunnel URL, subscription events, Active), yet nothing reached the server. The URL itself is reachable. Next: test with a request inspector to see whether Razorpay sends at all, check the webhook\'s delivery details, or ask Razorpay support. Until then, the daily check creates the orders.',false],
+ ['ngrok blocked by Windows Defender','Defender flags ngrok as a threat and removes it. We use Cloudflare Tunnel instead and did not bypass Defender.',true],
+ ['Shopify "app_not_installed"','Fixed by installing the app on the same store and organisation.',true],
+ ['Unsaved .env changes','Several checks failed because edits were not saved. Saving with Ctrl+S fixed it; the app reads .env on every request.',true],
+ ['Plan in the wrong account','The first plans were not visible to the app\'s keys. Fixed by using the test keys of the account where the plan was made.',true],
+ ['₹2 plan refused','The price-match rule rejected it, as designed. A ₹989.99 plan was created for Rosy Shimmer.',true],
+ ['First webhook pointed to an old tunnel','Quick tunnel addresses change on restart. The webhook was updated; a fixed address is needed for live.',true],
+ ['Shopify token lasts 24 hours','Automatic renewal is built and tested (cached token, early renewal, retry when rejected, wrong-secret error). Add SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET to .env and run php bin/shopify-token.php to finish.',true],
+ ['Secrets shared in chat','Rotate the ngrok authtoken, Shopify client secret and Supabase secret key before going live.',false]
+];
+$('iss').innerHTML=iss.map(([t,d,s])=>`<div class="issue"><b>${esc(t)}</b>${s?'<span class="pill p-ok">Resolved</span>':'<span class="pill p-open">Open</span>'}<p>${esc(d)}</p></div>`).join('');
+
+rows('planT',[
+ ['1. Webhook delivery','Find out why Razorpay sends nothing; test with a request inspector, check delivery details, or contact Razorpay','You, with Claude'],
+ ['2. Token renewal','Built. Add SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET to .env, then run <code>php bin/shopify-token.php</code>','You'],
+ ['3. Storefront button','Subscribe form in the Shopify theme that calls the app and opens Razorpay Checkout','Claude writes, you add'],
+ ['4. Hosting','Move the app to a host with a fixed HTTPS address, cron and SMTP','Both'],
+ ['5. Go live','Everything in the go-live checklist','Both']
+]);
+rows('prod',[
+ ['Rosy Shimmer','<code>45170481201175</code>','₹989.99 (plan exists)'],
+ ['Amethyst Glow / S or M','<code>45178025082903</code> / <code>…115671</code>','₹799.99'],
+ ['Amethyst Glow / XL','<code>45178025148439</code>','₹899.99'],
+ ['Peach Sugar / M or L','<code>45178053328919</code> / <code>…361687</code>','₹899.99'],
+ ['Peach Sugar / XL','<code>45178053394455</code>','₹999.99'],
+ ['Floret / M, L or XL','<code>45178255245335</code> and others','₹1,199.99']
+]);
+li('liveL',[
+ 'Webhooks confirmed working in Test Mode first',
+ 'Host the app at a fixed HTTPS address (PHP 8.1+ with pdo_pgsql and curl, web root <code>public/</code>)',
+ 'Set <code>APP_ENV=production</code> and <code>APP_URL</code> to the real address',
+ 'Schedule the daily check: <code>30 3 * * * php bin/daily-check.php</code>',
+ 'Fill in <code>SMTP_*</code>, <code>EMAIL_FROM</code> and <code>ADMIN_EMAIL</code>',
+ 'Shopify client ID and secret in the live .env, with <code>storage/</code> writable for the token cache',
+ 'Razorpay live keys, live plans for each product price, and a live webhook with a new secret',
+ 'Subscribe button on the real storefront, pointing at the real address',
+ 'Rotate the ngrok authtoken, Shopify client secret and Supabase secret key',
+ 'Clear the test rows, then do one real low-value subscription and cancel it from /admin'
+]);
+
+const cmds=[
+ ['Start the app (port 3000)','php -S localhost:3000 -t public public/index.php'],
+ ['Start a public tunnel','cloudflared tunnel --url http://localhost:3000'],
+ ['Create or update database tables','php bin/migrate.php'],
+ ['Run the daily check (creates missed orders)','php bin/daily-check.php'],
+ ['Check or renew the Shopify token','php bin/shopify-token.php --renew'],
+ ['Check the app is healthy','curl http://localhost:3000/health']
+];
+$('cmds').innerHTML=cmds.map(([t,c],i)=>`<div class="codehead"><span>${esc(t)}</span><button type="button" id="cp${i}" data-c="${esc(c)}">Copy</button></div><pre><code>${esc(c)}</code></pre>`).join('');
+$('cmds').addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ try{await navigator.clipboard.writeText(b.dataset.c);b.textContent='Copied'}catch{b.textContent='Select and copy'}
+ setTimeout(()=>{b.textContent='Copy'},1600);
+});
+}
+</script>
+</body>
+</html>

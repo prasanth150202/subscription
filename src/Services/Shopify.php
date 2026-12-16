@@ -7,10 +7,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Config;
-
-final class ShopifyError extends \RuntimeException
-{
-}
+use App\Logger;
 
 final class Shopify
 {
@@ -127,27 +124,14 @@ final class Shopify
 
     private static function graphql(string $query, array $variables): array
     {
-        $endpoint = sprintf(
-            'https://%s/admin/api/%s/graphql.json',
-            Config::str('SHOPIFY_STORE_DOMAIN'),
-            Config::str('SHOPIFY_API_VERSION')
-        );
-        $curl = curl_init($endpoint);
-        curl_setopt_array($curl, [
-            CURLOPT_POST => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'X-Shopify-Access-Token: ' . Config::str('SHOPIFY_ADMIN_TOKEN'),
-            ],
-            CURLOPT_POSTFIELDS => json_encode(['query' => $query, 'variables' => $variables], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_TIMEOUT => 15,
-        ]);
-        $response = curl_exec($curl);
-        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        $curlError = curl_error($curl);
-        curl_close($curl);
+        $token = ShopifyToken::get();
+        [$status, $response, $curlError] = self::post($query, $variables, $token);
+
+        // A renewed token can be rejected early (revoked, or the app was reinstalled): fetch a new one, retry once.
+        if ($status === 401 && ShopifyToken::usesClientCredentials()) {
+            Logger::warn('Shopify rejected the access token; fetching a new one');
+            [$status, $response, $curlError] = self::post($query, $variables, ShopifyToken::get($token));
+        }
 
         if ($response === false) {
             throw new ShopifyError("Shopify request failed: $curlError");
@@ -164,6 +148,33 @@ final class Shopify
             throw new ShopifyError('Shopify API returned no data');
         }
         return $body['data'];
+    }
+
+    /** @return array{0: int, 1: string|false, 2: string} HTTP status, body, curl error */
+    private static function post(string $query, array $variables, string $token): array
+    {
+        $endpoint = sprintf(
+            'https://%s/admin/api/%s/graphql.json',
+            Config::str('SHOPIFY_STORE_DOMAIN'),
+            Config::str('SHOPIFY_API_VERSION')
+        );
+        $curl = curl_init($endpoint);
+        curl_setopt_array($curl, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'X-Shopify-Access-Token: ' . $token,
+            ],
+            CURLOPT_POSTFIELDS => json_encode(['query' => $query, 'variables' => $variables], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => 15,
+        ]);
+        $response = curl_exec($curl);
+        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        $curlError = curl_error($curl);
+        curl_close($curl);
+        return [$status, $response, $curlError];
     }
 
     private static function assertNoUserErrors(string $action, array $errors): void

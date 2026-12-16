@@ -16,7 +16,7 @@ PHP 8.1 or newer with the `pdo_pgsql`, `curl`, `openssl` and `mbstring` extensio
    - Apache: `public/.htaccess` sends every request to `public/index.php`.
    - nginx: `root /path/to/subscription/public; location / { try_files $uri /index.php$is_args$args; }` plus the usual PHP-FPM block.
    - Local development: `php -S localhost:3000 -t public public/index.php`
-4. Make `storage/` writable by the web server (logs and rate-limit counters).
+4. Make `storage/` writable by the web server (logs, rate-limit counters and the cached Shopify token).
 5. Schedule the daily check for 09:00 India time (03:30 UTC):
    `30 3 * * * php /path/to/subscription/bin/daily-check.php > /dev/null 2>&1`
 6. Set `APP_ENV=production` in production.
@@ -31,6 +31,18 @@ PHP 8.1 or newer with the `pdo_pgsql`, `curl`, `openssl` and `mbstring` extensio
 2. Run `php bin/migrate.php`. It creates the tables and enables row-level security on them, so Supabase's
    public Data API (anon key) cannot read customer data. The app itself is unaffected.
 3. Use the `postgres` user from the connection string: the app needs to own the tables.
+
+## Shopify access token
+
+The app needs the scopes `read_products`, `read_customers`, `write_customers` and `write_orders`.
+
+- **Dev Dashboard apps** (created from 2026): their tokens expire after 24 hours. Set `SHOPIFY_CLIENT_ID` and
+  `SHOPIFY_CLIENT_SECRET` (the app's **Settings** page in the Dev Dashboard) and leave `SHOPIFY_ADMIN_TOKEN` blank.
+  The app fetches a token with the client credentials grant, caches it in `storage/cache/shopify-token.json`,
+  and fetches a new one about 5 minutes before it expires, or at once if Shopify rejects it.
+  Check the setup with `php bin/shopify-token.php` (add `--renew` to force a new token). The app must be
+  installed on the store, and the store must belong to the same organization as the app.
+- **Older custom apps**: put the fixed Admin API access token in `SHOPIFY_ADMIN_TOKEN`.
 
 ## Endpoints
 

@@ -1,6 +1,7 @@
 .env
 storage/logs/*
 storage/ratelimit/*
+storage/cache/*
 !storage/**/.gitkeep
 legacy-node/node_modules/
 legacy-node/dist/
