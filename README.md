@@ -15,6 +15,7 @@ PHP 8.1 or newer with the `pdo_pgsql`, `curl`, `openssl` and `mbstring` extensio
 3. Point the web server's document root at `public/`.
    - Apache: `public/.htaccess` sends every request to `public/index.php`.
    - nginx: `root /path/to/subscription/public; location / { try_files $uri /index.php$is_args$args; }` plus the usual PHP-FPM block.
+   - Shared hosting where the document root can't change (for example Hostinger Git deploy into `public_html`): deploy the whole repo there. The root `.htaccess` sends every request into `public/`, so `.env`, `src/` and `storage/` are never served. Create `.env` on the server by hand, since it isn't in Git.
    - Local development: `php -S localhost:3000 -t public public/index.php`
 4. Make `storage/` writable by the web server (logs, rate-limit counters and the cached Shopify token).
 5. Schedule the daily check for 09:00 India time (03:30 UTC):

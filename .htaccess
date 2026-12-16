@@ -1,3 +1,25 @@
-# Safety net if the document root is set to the project folder instead of public/:
-# never serve .env, src/ or anything else from here.
-Require all denied
+# Used when the whole repo is the document root (for example Hostinger Git
+# deploy into public_html). Every request is sent into public/, so .env, src/,
+# bin/, storage/ and the rest can never be served directly.
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Pass the Authorization header to PHP (needed for /admin with PHP-FPM/CGI).
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Map every URL into public/; public/.htaccess then routes to index.php.
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+# No rewrite module: serve nothing rather than expose the project files.
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>
+
+# Belt and braces: never serve dotfiles (.env, .git) or files from code folders.
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
