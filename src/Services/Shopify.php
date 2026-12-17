@@ -219,6 +219,39 @@ final class Shopify
     }
 
     /** 98999 paise => "989.99" */
+    /** @return array{id: string, name: string, fulfillmentStatus: string, cancelledAt: ?string}|null */
+    public static function getOrder(string $orderId): ?array
+    {
+        $data = self::graphql(
+            'query($id: ID!) { order(id: $id) { id name displayFulfillmentStatus cancelledAt } }',
+            ['id' => $orderId]
+        );
+        $o = $data['order'] ?? null;
+        return $o ? ['id' => $o['id'], 'name' => $o['name'], 'fulfillmentStatus' => (string) $o['displayFulfillmentStatus'], 'cancelledAt' => $o['cancelledAt']] : null;
+    }
+
+    /**
+     * Cancels an order and puts its items back in stock. The money is refunded in Razorpay (the order
+     * was paid there); the order's own payment record is refunded too so it shows as refunded, not paid.
+     */
+    public static function cancelOrder(string $orderId, string $staffNote): void
+    {
+        $mutation = 'mutation($id: ID!, $note: String, $refund: OrderCancelRefundMethodInput) {
+            orderCancel(orderId: $id, reason: CUSTOMER, restock: true, notifyCustomer: false, staffNote: $note, refundMethod: $refund) {
+                orderCancelUserErrors { field message code }
+            }
+        }';
+        try {
+            $data = self::graphql($mutation, ['id' => $orderId, 'note' => $staffNote, 'refund' => ['originalPaymentMethodsRefund' => true]]);
+            self::assertNoUserErrors('orderCancel', $data['orderCancel']['orderCancelUserErrors'] ?? []);
+        } catch (ShopifyError $error) {
+            // Some orders can't record a refund; cancel without it rather than not at all.
+            Logger::warn('orderCancel with refund failed, retrying without it', ['orderId' => $orderId, 'err' => $error->getMessage()]);
+            $data = self::graphql($mutation, ['id' => $orderId, 'note' => $staffNote, 'refund' => null]);
+            self::assertNoUserErrors('orderCancel', $data['orderCancel']['orderCancelUserErrors'] ?? []);
+        }
+    }
+
     private static function rupees(int $paise): string
     {
         return number_format($paise / 100, 2, '.', '');

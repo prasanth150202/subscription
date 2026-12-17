@@ -221,6 +221,12 @@ final class Admin
         if (!$final) {
             $actions .= self::action("$base/cancel", 'Cancel now', 'Cancel this subscription immediately? This cannot be undone.', null, ['when' => 'now'], 'danger');
         }
+        // The latest order hasn't shipped: cancel it and refund (also after the subscription has ended).
+        $refundable = Cancellation::refundableOrder($s);
+        if ($refundable) {
+            $label = 'Cancel order ' . ($refundable['orderName'] ?? '') . ' and refund ' . self::money($refundable['amountPaise']);
+            $actions .= self::action("$base/refund", $label, $label . '? The subscription is also cancelled now if it is still running. The customer is not emailed.', null, [], 'danger');
+        }
         if (!$payments && in_array($status, ['created', 'cancelled', 'expired'], true)) {
             $actions .= self::action("$base/delete", 'Delete draft', 'Delete this unpaid subscription? It is cancelled in Razorpay first if needed, then removed from this list.', null, [], 'danger');
         }
@@ -249,9 +255,14 @@ final class Admin
         // Payments and orders.
         $payRows = '';
         foreach ($payments as $i => $p) {
-            $order = $p['shopifyOrderName']
-                ? self::e($p['shopifyOrderName'])
-                : '<span class="bad">No order yet</span> <span class="muted">(run the daily check)</span>';
+            $order = match (true) {
+                (bool) $p['shopifyOrderName'] => self::e($p['shopifyOrderName']) . (!empty($p['orderCancelledAt']) ? ' <span class="muted">(cancelled)</span>' : ''),
+                in_array($p['status'], ['refunded', 'refund_pending'], true) => '<span class="muted">None (refunded)</span>',
+                default => '<span class="bad">No order yet</span> <span class="muted">(run the daily check)</span>',
+            };
+            if (!empty($p['razorpayRefundId'])) {
+                $order .= '<br><span class="muted">Refund <code>' . self::e($p['razorpayRefundId']) . '</code></span>';
+            }
             $payRows .= '<tr><td>' . ($i + 1) . '</td><td><code>' . self::e($p['razorpayPaymentId']) . '</code></td><td>' . self::money($p['amountPaise'])
                 . '</td><td>' . self::e($p['status']) . '</td><td>' . self::formatDate($p['paidAt']) . '</td><td>' . $order . '</td></tr>';
         }
@@ -328,7 +339,8 @@ final class Admin
                 return;
             }
             try {
-                $outcome = Cancellation::request($s, 'admin');
+                // The admin's cycle-end button only stops future charges; refunds have their own button.
+                $outcome = Cancellation::request($s, 'admin', null, false);
             } catch (RazorpayError $error) {
                 self::back($s['id'], null, 'Razorpay: ' . $error->getMessage());
                 return;
@@ -355,6 +367,36 @@ final class Admin
     public static function resume(Request $request, string $id): void
     {
         self::razorpayAction($id, static fn (array $s) => Razorpay::resumeSubscription($s['razorpaySubscriptionId']), 'Resumed.');
+    }
+
+    /** POST /admin/subscriptions/{id}/refund: cancel the unshipped latest order, refund it, and stop the subscription. */
+    public static function refund(Request $request, string $id): void
+    {
+        $s = Repo::subscriptionById((int) $id);
+        if (!$s) {
+            Response::redirect('/admin?err=' . rawurlencode('Subscription not found.'));
+            return;
+        }
+        $refundable = Cancellation::refundableOrder($s);
+        if (!$refundable) {
+            self::back($s['id'], null, 'Nothing to refund: the latest order has shipped, was already refunded, or could not be checked.');
+            return;
+        }
+        try {
+            if (!in_array($s['status'], Repo::FINAL_STATUSES, true)) {
+                // Cancels now (the order is refundable, so no cycle-end) and refunds.
+                $outcome = Cancellation::request($s, 'admin');
+                $r = $outcome['refund'] ?? Cancellation::refundOrder($s, $refundable['payment'], 'admin');
+            } else {
+                $r = Cancellation::refundOrder($s, $refundable['payment'], 'admin');
+            }
+        } catch (RazorpayError $error) {
+            self::back($s['id'], null, 'Razorpay: ' . $error->getMessage());
+            return;
+        }
+        $text = 'Order ' . ($r['orderName'] ?? '(none)') . ': ' . ($r['orderCancelled'] || !$r['orderName'] ? 'cancelled' : 'NOT cancelled (see the log)')
+            . '. Refund of ' . self::money($r['amountPaise']) . ': ' . ($r['refunded'] ? 'done' : 'FAILED (refund it in Razorpay)') . '.';
+        $r['refunded'] && ($r['orderCancelled'] || !$r['orderName']) ? self::back($s['id'], $text) : self::back($s['id'], null, $text);
     }
 
     /** POST /admin/subscriptions/{id}/sync */

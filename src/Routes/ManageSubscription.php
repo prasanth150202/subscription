@@ -50,15 +50,22 @@ final class ManageSubscription
             return;
         }
 
+        $refund = $outcome['refund'];
         $messages = [
             'scheduled' => 'Your subscription is cancelled. It ends after the month you have already paid for, and you will not be charged again.',
-            'cancelled' => 'Your subscription is cancelled. You will not be charged again.',
+            'cancelled' => $refund
+                ? 'Your subscription is cancelled. ' . ($refund['orderName'] ? "Order {$refund['orderName']} is cancelled and " : '')
+                    . self::money($refund['amountPaise']) . ($refund['refunded']
+                        ? ' has been refunded to your original payment method (usually 5–7 working days).'
+                        : ' will be refunded to your original payment method shortly.')
+                : 'Your subscription is cancelled. You will not be charged again.',
             'already_scheduled' => 'Your subscription is already set to end after the current month.',
             'already_ended' => 'This subscription has already ended.',
         ];
         Response::json([
             'result' => $outcome['result'],
             'effectiveAt' => $outcome['effectiveAt'],
+            'refund' => $refund,
             'message' => $messages[$outcome['result']],
         ] + self::view(Repo::subscriptionById($sub['id']) ?? $sub));
     }
@@ -102,8 +109,13 @@ final class ManageSubscription
             default => 'other', // authenticated, pending, halted, paused
         };
         $canCancel = !$ended && !$scheduled;
-        $cancelMode = $canCancel ? ($status === 'active' ? 'cycle_end' : 'now') : null;
-        $cancelNotice = match ($cancelMode) {
+        // An order that hasn't shipped is cancelled and refunded; otherwise the paid month finishes.
+        $refundable = $canCancel && $status === 'active' ? Cancellation::refundableOrder($s) : null;
+        $cancelMode = $canCancel ? ($status === 'active' && !$refundable ? 'cycle_end' : 'now') : null;
+        $cancelNotice = $refundable ? 'Your subscription will be cancelled straight away. '
+            . ($refundable['orderName'] ? "Order {$refundable['orderName']} hasn't shipped yet, so it will be cancelled and " : 'Your latest payment of ')
+            . self::money($refundable['amountPaise']) . ' refunded to your original payment method (usually 5–7 working days).'
+            : match ($cancelMode) {
             'cycle_end' => 'Your subscription will end after the month you have already paid for'
                 . ($s['nextChargeAt'] ? ' (' . self::date($s['nextChargeAt']) . ')' : '')
                 . '. That order is still delivered, and you will not be charged again.',
@@ -140,6 +152,8 @@ final class ManageSubscription
                 'name' => $p['shopifyOrderName'] ?: null,
                 'amountPaise' => $p['amountPaise'],
                 'paidAt' => $p['paidAt'],
+                'cancelled' => !empty($p['orderCancelledAt']),
+                'refunded' => !empty($p['razorpayRefundId']),
             ], $payments)),
             'cancellation' => [
                 'requested' => $s['cancelRequestedAt'] !== null,
@@ -150,7 +164,14 @@ final class ManageSubscription
             'canCancel' => $canCancel,
             'cancelMode' => $cancelMode,
             'cancelNotice' => $cancelNotice,
+            // Set when cancelling now would cancel the current order and refund it.
+            'refundOnCancel' => $refundable ? ['orderName' => $refundable['orderName'], 'amountPaise' => $refundable['amountPaise']] : null,
         ];
+    }
+
+    private static function money(int $paise): string
+    {
+        return '₹' . number_format($paise / 100, 2, '.', ',');
     }
 
     private static function date(string $iso): string

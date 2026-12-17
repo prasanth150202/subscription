@@ -227,6 +227,23 @@ final class Repo
         Db::run('UPDATE "subscription" SET ' . implode(', ', $sets) . ' WHERE "id" = ?', $params);
     }
 
+    /** Updates refund / order-cancel fields of a payment. */
+    public static function updatePayment(int $id, array $fields): void
+    {
+        $allowed = ['status', 'razorpayRefundId', 'refundedAt', 'orderCancelledAt'];
+        $sets = [];
+        $params = [];
+        foreach ($fields as $column => $value) {
+            if (!in_array($column, $allowed, true)) {
+                throw new \InvalidArgumentException("Unknown payment column $column");
+            }
+            $sets[] = "\"$column\" = ?";
+            $params[] = $value;
+        }
+        $params[] = $id;
+        Db::run('UPDATE "payment" SET ' . implode(', ', $sets) . ' WHERE "id" = ?', $params);
+    }
+
     /** Records a payment unless it is already there. Returns true when a row was inserted. */
     public static function insertPaymentIfNew(int $subscriptionId, string $razorpayPaymentId, int $amountPaise, string $status, ?string $paidAt): bool
     {
@@ -304,8 +321,8 @@ final class Repo
         foreach (['id', 'subscriptionId', 'amountPaise'] as $column) {
             $row[$column] = (int) $row[$column];
         }
-        foreach (['paidAt', 'createdAt'] as $column) {
-            $row[$column] = Db::iso($row[$column]);
+        foreach (['paidAt', 'createdAt', 'refundedAt', 'orderCancelledAt'] as $column) {
+            $row[$column] = Db::iso($row[$column] ?? null);
         }
         return $row;
     }

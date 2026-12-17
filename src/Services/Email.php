@@ -30,6 +30,21 @@ final class Email
         );
     }
 
+    /** After a customer cancels before the current order shipped: order cancelled and payment refunded. */
+    public static function sendCancelledWithRefund(string $to, string $name, ?string $orderName, int $amountPaise, bool $refunded): void
+    {
+        self::send(
+            $to,
+            'Your subscription is cancelled and refunded',
+            "Hi $name,\n\nYour subscription is cancelled and you won't be charged again. "
+            . ($orderName ? "Order $orderName hadn't shipped yet, so we've cancelled it. " : '')
+            . ($refunded
+                ? 'We have refunded ' . self::rupees($amountPaise) . ' to your original payment method; it usually arrives within 5–7 working days.'
+                : 'Your refund of ' . self::rupees($amountPaise) . ' is being processed and will reach your original payment method shortly.')
+            . "\n\n" . Config::str('STORE_URL')
+        );
+    }
+
     /** After a customer cancels an active subscription: it ends with the month already paid for. */
     public static function sendCancellationScheduled(string $to, string $name, ?string $effectiveAt): void
     {

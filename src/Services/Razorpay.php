@@ -93,6 +93,12 @@ final class Razorpay
         ]);
     }
 
+    /** Refunds a captured payment in full (normal speed: 5–7 working days). */
+    public static function refundPayment(string $paymentId, array $notes = []): array
+    {
+        return self::request('POST', '/payments/' . rawurlencode($paymentId) . '/refund', $notes ? ['notes' => $notes] : []);
+    }
+
     /** A payment with its card details (network, last 4) expanded. */
     public static function fetchPayment(string $paymentId): array
     {

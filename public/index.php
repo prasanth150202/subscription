@@ -73,6 +73,7 @@ $routes = [
     ['POST', '#^/admin/subscriptions/(\d+)/pause$#', [Admin::class, 'pause']],
     ['POST', '#^/admin/subscriptions/(\d+)/resume$#', [Admin::class, 'resume']],
     ['POST', '#^/admin/subscriptions/(\d+)/sync$#', [Admin::class, 'sync']],
+    ['POST', '#^/admin/subscriptions/(\d+)/refund$#', [Admin::class, 'refund']],
     ['POST', '#^/admin/subscriptions/(\d+)/delete$#', [Admin::class, 'delete']],
     ['POST', '#^/admin/daily-check$#', [Admin::class, 'dailyCheck']],
 ];

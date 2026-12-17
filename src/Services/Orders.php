@@ -25,7 +25,7 @@ final class Orders
             }
 
             $payment = Repo::paymentById($paymentId);
-            if (!$payment || $payment['shopifyOrderId']) {
+            if (!$payment || $payment['shopifyOrderId'] || in_array($payment['status'], ['refunded', 'refund_pending'], true)) {
                 return null;
             }
 
