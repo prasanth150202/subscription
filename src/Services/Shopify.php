@@ -78,6 +78,37 @@ final class Shopify
         return $variants;
     }
 
+    /**
+     * Active products and their variants, for the admin "new subscription" form.
+     *
+     * @return list<array{title: string, variants: list<array{id: string, title: string, price: string, availableForSale: bool}>}>
+     */
+    public static function listActiveProducts(int $limit = 100): array
+    {
+        $data = self::graphql(
+            'query Products($n: Int!) {
+              products(first: $n, query: "status:active", sortKey: TITLE) {
+                nodes { title variants(first: 30) { nodes { id title price availableForSale } } }
+              }
+            }',
+            ['n' => $limit]
+        );
+        $products = [];
+        foreach ($data['products']['nodes'] ?? [] as $p) {
+            $variants = [];
+            foreach ($p['variants']['nodes'] ?? [] as $v) {
+                $variants[] = [
+                    'id' => $v['id'],
+                    'title' => $v['title'],
+                    'price' => (string) $v['price'],
+                    'availableForSale' => (bool) $v['availableForSale'],
+                ];
+            }
+            $products[] = ['title' => $p['title'], 'variants' => $variants];
+        }
+        return $products;
+    }
+
     public static function findOrCreateCustomer(string $email, string $name, string $phone): string
     {
         $found = self::graphql(

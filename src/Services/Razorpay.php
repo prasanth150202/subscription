@@ -93,6 +93,17 @@ final class Razorpay
         ]);
     }
 
+    /** Pauses an active subscription now; no charges until it is resumed. */
+    public static function pauseSubscription(string $subscriptionId): array
+    {
+        return self::request('POST', '/subscriptions/' . rawurlencode($subscriptionId) . '/pause', ['pause_at' => 'now']);
+    }
+
+    public static function resumeSubscription(string $subscriptionId): array
+    {
+        return self::request('POST', '/subscriptions/' . rawurlencode($subscriptionId) . '/resume', ['resume_at' => 'now']);
+    }
+
     /** Paid invoices of a subscription: one per successful charge, each with its payment id. */
     public static function listPaidInvoices(string $subscriptionId): array
     {

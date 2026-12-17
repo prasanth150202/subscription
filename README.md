@@ -54,7 +54,10 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | POST | `/api/subscriptions/callback` | Razorpay Checkout redirect after authorization |
 | POST | `/api/create-order`, `/api/verify-payment` | One-time payments (demo page: `/checkout.html`) |
 | POST | `/webhooks/razorpay` | Razorpay webhooks |
-| GET | `/admin` | Admin page (HTTP Basic auth, password `ADMIN_PASSWORD`) |
+| GET | `/admin` | Admin (HTTP Basic auth, password `ADMIN_PASSWORD`): subscriptions by status, search |
+| GET | `/admin/subscriptions/{id}` | One subscription: basket, payments, orders; edit customer and address; sync, pause, resume, cancel, delete draft |
+| GET/POST | `/admin/new`, `/admin/subscriptions` | Create a basket subscription and get its payment link |
+| GET | `/admin/plans` | Plan options and the Razorpay plans the server created |
 
 ### Basket subscriptions
 

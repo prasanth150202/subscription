@@ -6,15 +6,63 @@ namespace App\Routes;
 
 use App\Config;
 use App\Db;
+use App\Http\Fields;
 use App\Http\Request;
 use App\Http\Response;
 use App\Jobs\DailyCheck;
+use App\Logger;
 use App\Repo;
+use App\Services\BasketError;
+use App\Services\BasketSubscriptions;
 use App\Services\Razorpay;
+use App\Services\RazorpayError;
+use App\Services\Shopify;
 
-/** /admin pages, behind HTTP Basic auth. */
+/**
+ * /admin pages, behind HTTP Basic auth.
+ *
+ * - GET  /admin                              subscriptions, filtered by status group and search
+ * - GET  /admin/subscriptions/{id}           one subscription: basket, payments, orders, actions
+ * - GET  /admin/new, POST /admin/subscriptions   create a subscription and get its payment link
+ * - POST /admin/subscriptions/{id}/edit      change customer details and address for future orders
+ * - POST /admin/subscriptions/{id}/{cancel|pause|resume|sync|delete}
+ * - GET  /admin/plans                        Razorpay plans the server created, with usage
+ */
 final class Admin
 {
+    /** Razorpay subscription statuses: label, colour class and the filter tab they belong to. */
+    private const STATUSES = [
+        'created' => ['Draft – not paid yet', 'muted', 'draft'],
+        'authenticated' => ['Authorised – first charge due', 'info', 'active'],
+        'active' => ['Active', 'good', 'active'],
+        'pending' => ['Payment retrying', 'warn', 'problems'],
+        'halted' => ['Halted – payments failed', 'bad', 'problems'],
+        'paused' => ['Paused', 'info', 'paused'],
+        'cancelled' => ['Cancelled', 'muted', 'ended'],
+        'completed' => ['Completed', 'muted', 'ended'],
+        'expired' => ['Expired – never paid', 'muted', 'ended'],
+    ];
+
+    private const GROUPS = [
+        'all' => 'All',
+        'active' => 'Active',
+        'draft' => 'Drafts',
+        'problems' => 'Payment problems',
+        'paused' => 'Paused',
+        'ended' => 'Ended',
+    ];
+
+    private const STATES = [
+        'AN' => 'Andaman and Nicobar Islands', 'AP' => 'Andhra Pradesh', 'AR' => 'Arunachal Pradesh', 'AS' => 'Assam',
+        'BR' => 'Bihar', 'CH' => 'Chandigarh', 'CG' => 'Chhattisgarh', 'DN' => 'Dadra and Nagar Haveli', 'DD' => 'Daman and Diu',
+        'DL' => 'Delhi', 'GA' => 'Goa', 'GJ' => 'Gujarat', 'HR' => 'Haryana', 'HP' => 'Himachal Pradesh',
+        'JK' => 'Jammu and Kashmir', 'JH' => 'Jharkhand', 'KA' => 'Karnataka', 'KL' => 'Kerala', 'LA' => 'Ladakh',
+        'LD' => 'Lakshadweep', 'MP' => 'Madhya Pradesh', 'MH' => 'Maharashtra', 'MN' => 'Manipur', 'ML' => 'Meghalaya',
+        'MZ' => 'Mizoram', 'NL' => 'Nagaland', 'OR' => 'Odisha', 'PY' => 'Puducherry', 'PB' => 'Punjab', 'RJ' => 'Rajasthan',
+        'SK' => 'Sikkim', 'TN' => 'Tamil Nadu', 'TS' => 'Telangana', 'TR' => 'Tripura', 'UP' => 'Uttar Pradesh',
+        'UK' => 'Uttarakhand', 'WB' => 'West Bengal',
+    ];
+
     /** HTTP Basic auth: any username, the password must equal ADMIN_PASSWORD. Returns false after sending a 401. */
     public static function requireAdmin(Request $request): bool
     {
@@ -50,44 +98,405 @@ final class Admin
         return false;
     }
 
+    // ---------------------------------------------------------------- list
+
     /** GET /admin */
     public static function index(Request $request): void
     {
-        $subs = Repo::latestSubscriptions(200);
-        $counts = Repo::paymentCounts();
+        $group = is_string($_GET['status'] ?? null) && isset(self::GROUPS[$_GET['status']]) ? $_GET['status'] : 'all';
+        $search = is_string($_GET['q'] ?? null) ? trim(mb_substr($_GET['q'], 0, 100)) : '';
+
+        $counts = Repo::statusCounts();
+        $groupCounts = array_fill_keys(array_keys(self::GROUPS), 0);
+        foreach ($counts as $status => $n) {
+            $groupCounts['all'] += $n;
+            if (isset(self::STATUSES[$status])) {
+                $groupCounts[self::STATUSES[$status][2]] += $n;
+            }
+        }
+
+        $statuses = $group === 'all' ? null : array_keys(array_filter(self::STATUSES, static fn ($s) => $s[2] === $group));
+        $subs = Repo::searchSubscriptions($statuses, $search, 300);
+        $items = Repo::itemsForSubscriptions(array_column($subs, 'id'));
+        $payments = Repo::paymentCounts();
+
+        $tabs = '';
+        foreach (self::GROUPS as $key => $label) {
+            $query = http_build_query(array_filter(['status' => $key === 'all' ? null : $key, 'q' => $search ?: null]));
+            $tabs .= '<a class="tab' . ($key === $group ? ' on' : '') . '" href="/admin' . ($query ? "?$query" : '') . '">'
+                . self::e($label) . ' <span class="count">' . $groupCounts[$key] . '</span></a>';
+        }
 
         $rows = '';
         foreach ($subs as $s) {
-            $c = $counts[$s['id']] ?? null;
-            $statusClass = in_array($s['status'], ['pending', 'halted'], true) ? 'bad' : ($s['status'] === 'active' ? 'good' : '');
-            $actions = in_array($s['status'], Repo::FINAL_STATUSES, true)
-                ? ''
-                : '<form method="post" action="/admin/subscriptions/' . $s['id'] . '/cancel">
-                     <button name="when" value="cycle_end">Cancel at cycle end</button>
-                     <button name="when" value="now">Cancel now</button>
-                   </form>';
-            $paid = $c ? (string) $c['paid'] : '0';
-            if ($c && $c['missing']) {
-                $paid .= ' <span class="bad">(' . $c['missing'] . ' without order)</span>';
+            $lines = $items[$s['id']] ?? [];
+            $paid = $payments[$s['id']]['paid'] ?? 0;
+            $missing = $payments[$s['id']]['missing'] ?? 0;
+            $charges = $s['planMonths'] ? "$paid of {$s['planMonths']}" : (string) $paid;
+            if ($missing) {
+                $charges .= ' <span class="bad">(' . $missing . ' without order)</span>';
             }
             $rows .= '<tr>
-                <td>' . self::e($s['name']) . '<br><span class="muted">' . self::e($s['email']) . ' · ' . self::e($s['phone']) . '</span></td>
-                <td>' . self::e($s['razorpaySubscriptionId']) . '<br><span class="muted">' . self::e($s['planId']) . '</span></td>
-                <td class="status ' . $statusClass . '">' . self::e($s['status']) . '</td>
+                <td><a href="/admin/subscriptions/' . $s['id'] . '"><strong>' . self::e($s['name']) . '</strong></a>
+                    <br><span class="muted">' . self::e($s['email']) . ' · ' . self::e($s['phone']) . '</span></td>
+                <td>' . self::planText($s) . '<br><span class="muted">' . self::e(self::basketSummary($lines, $s)) . '</span></td>
+                <td>' . ($s['monthlyAmountPaise'] ? self::money($s['monthlyAmountPaise']) . '<span class="muted">/mo</span>' : '—') . '</td>
+                <td>' . self::badge($s['status']) . '</td>
+                <td>' . $charges . '</td>
                 <td>' . self::formatDate($s['nextChargeAt']) . '</td>
-                <td>' . $paid . '</td>
                 <td>' . self::formatDate($s['createdAt']) . '</td>
-                <td>' . $actions . '</td>
+                <td><a class="btn small" href="/admin/subscriptions/' . $s['id'] . '">Open</a></td>
               </tr>';
         }
 
-        Response::html(self::page('Subscriptions', '<h1>Subscriptions</h1>
-            <form method="post" action="/admin/daily-check"><button>Run daily check now</button></form>
-            <p class="muted">Latest ' . count($subs) . ' subscriptions. JSON: <a href="/admin/api/subscriptions">/admin/api/subscriptions</a></p>
-            <table><thead><tr><th>Customer</th><th>Razorpay</th><th>Status</th><th>Next charge</th>
-            <th>Payments</th><th>Created</th><th></th></tr></thead>
-            <tbody>' . ($rows ?: '<tr><td colspan="7" class="muted">No subscriptions yet.</td></tr>') . '</tbody></table>'));
+        $body = self::flash() . '
+            <div class="cards">' . self::card('Active', $groupCounts['active'], 'good') . self::card('Drafts', $groupCounts['draft'], 'muted')
+            . self::card('Payment problems', $groupCounts['problems'], $groupCounts['problems'] ? 'bad' : 'muted')
+            . self::card('Paused', $groupCounts['paused'], 'info') . self::card('Ended', $groupCounts['ended'], 'muted') . '</div>
+            <div class="tabs">' . $tabs . '</div>
+            <form class="search" method="get" action="/admin">'
+            . ($group !== 'all' ? '<input type="hidden" name="status" value="' . self::e($group) . '">' : '') . '
+              <input type="search" name="q" value="' . self::e($search) . '" placeholder="Search name, email, phone or sub_…">
+              <button>Search</button>' . ($search !== '' ? ' <a href="/admin' . ($group !== 'all' ? '?status=' . $group : '') . '">Clear</a>' : '') . '
+            </form>
+            <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Plan</th><th>Monthly</th><th>Status</th>
+            <th>Charges</th><th>Next charge</th><th>Created</th><th></th></tr></thead>
+            <tbody>' . ($rows ?: '<tr><td colspan="8" class="muted">No subscriptions here.</td></tr>') . '</tbody></table></div>
+            <p class="muted">Showing up to 300, newest first. JSON: <a href="/admin/api/subscriptions">/admin/api/subscriptions</a></p>';
+
+        Response::html(self::page('Subscriptions', $body, 'subs'));
     }
+
+    // ---------------------------------------------------------------- detail
+
+    /** GET /admin/subscriptions/{id} */
+    public static function show(Request $request, string $id): void
+    {
+        $s = Repo::subscriptionById((int) $id);
+        if (!$s) {
+            Response::html(self::page('Not found', '<p>Subscription not found. <a href="/admin">Back</a></p>', 'subs'), 404);
+            return;
+        }
+        $lines = Repo::subscriptionItems($s['id']);
+        $payments = Repo::paymentsForSubscription($s['id']);
+
+        // Live numbers from Razorpay (paid count, link for drafts); the page still works without them.
+        $rz = null;
+        $rzError = null;
+        try {
+            $rz = Razorpay::fetchSubscription($s['razorpaySubscriptionId']);
+        } catch (RazorpayError $error) {
+            $rzError = $error->getMessage();
+        }
+
+        $base = '/admin/subscriptions/' . $s['id'];
+        $status = $s['status'];
+        $final = in_array($status, Repo::FINAL_STATUSES, true);
+
+        // Actions that make sense for this status.
+        $actions = self::action("$base/sync", 'Sync from Razorpay', null, 'Reload the status and next charge date from Razorpay.');
+        if ($status === 'active') {
+            $actions .= self::action("$base/pause", 'Pause', 'Pause this subscription now? No charges until you resume it.');
+        }
+        if ($status === 'paused') {
+            $actions .= self::action("$base/resume", 'Resume', 'Resume charging this subscription?');
+        }
+        if (in_array($status, ['active', 'authenticated'], true)) {
+            $actions .= self::action("$base/cancel", 'Cancel at cycle end', 'Cancel after the current month? The customer is not charged again after that.', null, ['when' => 'cycle_end']);
+        }
+        if (!$final) {
+            $actions .= self::action("$base/cancel", 'Cancel now', 'Cancel this subscription immediately? This cannot be undone.', null, ['when' => 'now'], 'danger');
+        }
+        if (!$payments && in_array($status, ['created', 'cancelled', 'expired'], true)) {
+            $actions .= self::action("$base/delete", 'Delete draft', 'Delete this unpaid subscription? It is cancelled in Razorpay first if needed, then removed from this list.', null, [], 'danger');
+        }
+
+        // Basket.
+        $basket = '';
+        if ($lines) {
+            $subtotal = 0;
+            $rows = '';
+            foreach ($lines as $l) {
+                $line = $l['unitPricePaise'] * $l['quantity'];
+                $subtotal += $line;
+                $rows .= '<tr><td>' . self::e($l['title']) . '</td><td>' . $l['quantity'] . '</td><td>' . self::money($l['unitPricePaise'])
+                    . '</td><td class="num">' . self::money($line) . '</td></tr>';
+            }
+            $monthly = $s['monthlyAmountPaise'] ?? $subtotal;
+            $basket = '<table><thead><tr><th>Product</th><th>Qty</th><th>Unit price</th><th class="num">Line</th></tr></thead><tbody>' . $rows
+                . '<tr><td colspan="3">Basket total</td><td class="num">' . self::money($subtotal) . '</td></tr>'
+                . '<tr><td colspan="3">Plan discount (' . (int) $s['discountPercent'] . '%)</td><td class="num">−' . self::money($subtotal - $monthly) . '</td></tr>'
+                . '<tr class="total"><td colspan="3">Charged every month</td><td class="num">' . self::money($monthly) . '</td></tr></tbody></table>'
+                . '<p class="muted">Prices are locked at signup; every monthly order uses them.</p>';
+        } else {
+            $basket = '<p>Single product: <code>' . self::e($s['shopifyVariantId']) . '</code> on Razorpay plan <code>' . self::e($s['planId']) . '</code>.</p>';
+        }
+
+        // Payments and orders.
+        $payRows = '';
+        foreach ($payments as $i => $p) {
+            $order = $p['shopifyOrderName']
+                ? self::e($p['shopifyOrderName'])
+                : '<span class="bad">No order yet</span> <span class="muted">(run the daily check)</span>';
+            $payRows .= '<tr><td>' . ($i + 1) . '</td><td><code>' . self::e($p['razorpayPaymentId']) . '</code></td><td>' . self::money($p['amountPaise'])
+                . '</td><td>' . self::e($p['status']) . '</td><td>' . self::formatDate($p['paidAt']) . '</td><td>' . $order . '</td></tr>';
+        }
+        $paymentsTable = '<table><thead><tr><th>#</th><th>Razorpay payment</th><th>Amount</th><th>Status</th><th>Paid</th><th>Shopify order</th></tr></thead>
+            <tbody>' . ($payRows ?: '<tr><td colspan="6" class="muted">No payments yet.</td></tr>') . '</tbody></table>';
+
+        // Facts.
+        $a = $s['shippingAddress'] ?? [];
+        $facts = [
+            'Status' => self::badge($status),
+            'Plan' => self::planText($s),
+            'Charges' => $rz
+                ? (int) ($rz['paid_count'] ?? 0) . ' paid of ' . (int) ($rz['total_count'] ?? 0) . ', ' . (int) ($rz['remaining_count'] ?? 0) . ' remaining'
+                : count($payments) . ' paid',
+            'Next charge' => self::formatDate($s['nextChargeAt']),
+            'Razorpay subscription' => '<code>' . self::e($s['razorpaySubscriptionId']) . '</code>',
+            'Razorpay plan' => '<code>' . self::e($s['planId']) . '</code>',
+            'Shopify customer' => $s['shopifyCustomerId'] ? '<code>' . self::e($s['shopifyCustomerId']) . '</code>' : '<span class="muted">Created with the first order</span>',
+            'Created' => self::formatDate($s['createdAt']),
+            'Updated' => self::formatDate($s['updatedAt']),
+        ];
+        if ($rz && $status === 'created' && !empty($rz['short_url'])) {
+            $facts['Payment link'] = '<a href="' . self::e($rz['short_url']) . '" target="_blank" rel="noopener">' . self::e($rz['short_url']) . '</a>'
+                . '<br><span class="muted">Send this to the customer to pay and start the subscription.</span>';
+        }
+        $factsHtml = '';
+        foreach ($facts as $label => $value) {
+            $factsHtml .= '<dt>' . self::e($label) . '</dt><dd>' . $value . '</dd>';
+        }
+
+        $body = self::flash()
+            . '<p><a href="/admin">← All subscriptions</a></p>
+            <h1>' . self::e($s['name']) . ' ' . self::badge($status) . '</h1>
+            <p class="muted">' . self::e($s['email']) . ' · ' . self::e($s['phone']) . '</p>'
+            . ($rzError ? '<div class="notice">Could not load live details from Razorpay: ' . self::e($rzError) . '</div>' : '') . '
+            <div class="actions">' . $actions . '</div>
+            <div class="grid">
+              <section><h2>Subscription</h2><dl>' . $factsHtml . '</dl></section>
+              <section><h2>Basket</h2>' . $basket . '</section>
+            </div>
+            <section><h2>Payments and orders</h2>' . $paymentsTable . '</section>
+            <section><h2>Customer and delivery address</h2>
+              <p class="muted">Used for the next orders. Orders already created in Shopify don\'t change.</p>
+              <form method="post" action="' . $base . '/edit" class="form">
+                ' . self::customerFields([
+                    'name' => $s['name'], 'email' => $s['email'], 'phone' => preg_replace('/^\+91/', '', (string) $s['phone']),
+                    'address1' => $a['address1'] ?? '', 'address2' => $a['address2'] ?? '', 'city' => $a['city'] ?? '',
+                    'provinceCode' => $a['provinceCode'] ?? '', 'zip' => $a['zip'] ?? '',
+                ]) . '
+                <div><button class="primary">Save changes</button></div>
+              </form>
+            </section>';
+
+        Response::html(self::page($s['name'], $body, 'subs'));
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    /** POST /admin/subscriptions/{id}/cancel  (when=now|cycle_end) */
+    public static function cancel(Request $request, string $id): void
+    {
+        $atCycleEnd = (($request->body() ?? [])['when'] ?? null) === 'cycle_end';
+        self::razorpayAction($id, static fn (array $s) => Razorpay::cancelSubscription($s['razorpaySubscriptionId'], $atCycleEnd),
+            $atCycleEnd ? 'Will be cancelled at the end of the current cycle.' : 'Cancelled.');
+    }
+
+    /** POST /admin/subscriptions/{id}/pause */
+    public static function pause(Request $request, string $id): void
+    {
+        self::razorpayAction($id, static fn (array $s) => Razorpay::pauseSubscription($s['razorpaySubscriptionId']), 'Paused.');
+    }
+
+    /** POST /admin/subscriptions/{id}/resume */
+    public static function resume(Request $request, string $id): void
+    {
+        self::razorpayAction($id, static fn (array $s) => Razorpay::resumeSubscription($s['razorpaySubscriptionId']), 'Resumed.');
+    }
+
+    /** POST /admin/subscriptions/{id}/sync */
+    public static function sync(Request $request, string $id): void
+    {
+        self::razorpayAction($id, static fn (array $s) => Razorpay::fetchSubscription($s['razorpaySubscriptionId']), 'Synced from Razorpay.');
+    }
+
+    /** POST /admin/subscriptions/{id}/delete: only unpaid drafts; cancelled in Razorpay first so the old link can't be paid. */
+    public static function delete(Request $request, string $id): void
+    {
+        $s = Repo::subscriptionById((int) $id);
+        if (!$s) {
+            Response::redirect('/admin?err=' . rawurlencode('Subscription not found.'));
+            return;
+        }
+        if (Repo::countPayments($s['id']) > 0) {
+            self::back($s['id'], null, 'This subscription has payments, so it can\'t be deleted. Cancel it instead.');
+            return;
+        }
+        try {
+            $rz = Razorpay::fetchSubscription($s['razorpaySubscriptionId']);
+            if (!in_array($rz['status'], Repo::FINAL_STATUSES, true)) {
+                $rz = Razorpay::cancelSubscription($s['razorpaySubscriptionId'], false);
+            }
+            if ((int) ($rz['paid_count'] ?? 0) > 0) {
+                self::back($s['id'], null, 'Razorpay shows payments for this subscription, so it was not deleted.');
+                return;
+            }
+        } catch (RazorpayError $error) {
+            // A draft that Razorpay doesn't know any more is safe to remove; anything else is not.
+            if ($error->statusCode !== 400 && $error->statusCode !== 404) {
+                self::back($s['id'], null, 'Razorpay: ' . $error->getMessage());
+                return;
+            }
+        }
+        Repo::deleteSubscription($s['id']);
+        Logger::info('Admin deleted draft subscription', ['razorpaySubscriptionId' => $s['razorpaySubscriptionId']]);
+        Response::redirect('/admin?msg=' . rawurlencode("Deleted draft {$s['razorpaySubscriptionId']}."));
+    }
+
+    /** POST /admin/subscriptions/{id}/edit */
+    public static function edit(Request $request, string $id): void
+    {
+        $s = Repo::subscriptionById((int) $id);
+        if (!$s) {
+            Response::redirect('/admin?err=' . rawurlencode('Subscription not found.'));
+            return;
+        }
+        $form = $request->body() ?? [];
+        $fields = new Fields();
+        $input = CreateSubscription::validateCustomer(self::customerBody($form), $fields);
+        if (!$fields->ok()) {
+            self::back($s['id'], null, 'Not saved: ' . self::fieldErrors($fields));
+            return;
+        }
+        Repo::updateCustomer($s['id'], $input['name'], $input['email'], $input['phone'], $input['shippingAddress'], $input['email'] !== $s['email']);
+        Logger::info('Admin updated subscription customer details', ['razorpaySubscriptionId' => $s['razorpaySubscriptionId']]);
+        self::back($s['id'], 'Saved. The next orders use these details.');
+    }
+
+    // ---------------------------------------------------------------- create
+
+    /** GET /admin/new */
+    public static function newForm(Request $request): void
+    {
+        try {
+            $products = Shopify::listActiveProducts();
+        } catch (\Throwable $error) {
+            Logger::error('Admin could not load products', ['err' => $error]);
+            $products = [];
+        }
+
+        $rows = '';
+        foreach ($products as $p) {
+            foreach ($p['variants'] as $v) {
+                $name = $p['title'] . ($v['title'] === 'Default Title' ? '' : ' – ' . $v['title']);
+                $paise = (int) round((float) $v['price'] * 100);
+                $rows .= '<tr' . ($v['availableForSale'] ? '' : ' class="muted"') . '><td>' . self::e($name) . '</td><td>' . self::money($paise) . '</td><td>'
+                    . ($v['availableForSale']
+                        ? '<input class="qty" type="number" min="0" max="99" value="0" name="qty[' . self::e($v['id']) . ']" data-price="' . $paise . '">'
+                        : 'Sold out')
+                    . '</td></tr>';
+            }
+        }
+
+        $planOptions = '';
+        foreach (Config::subscriptionPlans() as $months => $discount) {
+            $planOptions .= '<option value="' . $months . '" data-discount="' . $discount . '"' . ($months === 6 ? ' selected' : '') . '>'
+                . $months . ' months – ' . $discount . '% off</option>';
+        }
+
+        $body = self::flash() . '
+            <h1>New subscription</h1>
+            <p class="muted">Creates the subscription in Razorpay and gives you a payment link to send the customer.
+              Prices come from Shopify and the discount from SUBSCRIPTION_PLANS, the same as the storefront.</p>
+            <form method="post" action="/admin/subscriptions" class="form" id="new-sub">
+              <section><h2>1. Products</h2>
+                <div class="table-wrap"><table><thead><tr><th>Product</th><th>Price</th><th>Quantity</th></tr></thead>
+                <tbody>' . ($rows ?: '<tr><td colspan="3" class="bad">Could not load products from Shopify.</td></tr>') . '</tbody></table></div>
+              </section>
+              <section><h2>2. Plan</h2>
+                <label>Plan length <select name="planMonths" id="plan">' . $planOptions . '</select></label>
+                <p class="summary" id="summary">Choose at least one product.</p>
+              </section>
+              <section><h2>3. Customer and delivery address</h2>' . self::customerFields([]) . '</section>
+              <div><button class="primary">Create subscription and payment link</button></div>
+            </form>';
+
+        Response::html(self::page('New subscription', $body, 'new'));
+    }
+
+    /** POST /admin/subscriptions */
+    public static function create(Request $request): void
+    {
+        $form = $request->body() ?? [];
+        $fields = new Fields();
+        $customer = CreateSubscription::validateCustomer(self::customerBody($form), $fields);
+
+        $items = [];
+        foreach ((array) ($form['qty'] ?? []) as $variantId => $qty) {
+            $qty = (int) $qty;
+            if ($qty > 0 && preg_match('#^gid://shopify/ProductVariant/\d+$#', (string) $variantId)) {
+                $items[(string) $variantId] = min($qty, 99);
+            }
+        }
+        if (!$items) {
+            $fields->fail('items', 'Choose at least one product');
+        }
+        $months = (int) ($form['planMonths'] ?? 0);
+        if (!isset(Config::subscriptionPlans()[$months])) {
+            $fields->fail('planMonths', 'Choose a plan');
+        }
+        if (!$fields->ok()) {
+            Response::redirect('/admin/new?err=' . rawurlencode('Not created: ' . self::fieldErrors($fields)));
+            return;
+        }
+
+        try {
+            $result = BasketSubscriptions::create($customer + ['items' => $items, 'planMonths' => $months, 'expectedMonthlyAmount' => null]);
+        } catch (BasketError $error) {
+            Response::redirect('/admin/new?err=' . rawurlencode('Not created: ' . $error->getMessage()));
+            return;
+        } catch (RazorpayError $error) {
+            Response::redirect('/admin/new?err=' . rawurlencode('Razorpay: ' . $error->getMessage()));
+            return;
+        }
+        $link = $result['rzSubscription']['short_url'] ?? '';
+        self::back($result['id'], 'Created. Send the customer the payment link' . ($link ? ": $link" : ' shown below.'));
+    }
+
+    // ---------------------------------------------------------------- plans
+
+    /** GET /admin/plans */
+    public static function plans(Request $request): void
+    {
+        $rows = '';
+        foreach (Repo::plansWithUsage() as $p) {
+            $mode = str_starts_with($p['razorpayKeyId'], 'rzp_live_') ? '<span class="good">Live</span>' : '<span class="muted">Test</span>';
+            $rows .= '<tr><td><code>' . self::e($p['planId']) . '</code></td><td>' . self::money($p['amountPaise']) . '<span class="muted">/mo</span></td>
+                <td>' . $p['months'] . ' months</td><td>' . self::money($p['amountPaise'] * $p['months']) . '</td>
+                <td>' . $p['running'] . ' running / ' . $p['total'] . ' total</td><td>' . $mode . '</td><td>' . self::formatDate($p['createdAt']) . '</td></tr>';
+        }
+        $discounts = '';
+        foreach (Config::subscriptionPlans() as $months => $discount) {
+            $discounts .= '<tr><td>' . $months . ' months</td><td>' . $discount . '% off</td><td>' . $months . ' monthly charges</td></tr>';
+        }
+
+        $body = '<h1>Plans</h1>
+            <section><h2>Plan options</h2>
+              <p class="muted">From <code>SUBSCRIPTION_PLANS</code> in the server .env. The storefront must show the same numbers.</p>
+              <table><thead><tr><th>Length</th><th>Discount</th><th>Billing</th></tr></thead><tbody>' . $discounts . '</tbody></table>
+            </section>
+            <section><h2>Razorpay plans created by the server</h2>
+              <p class="muted">One per monthly amount and length, reused for every basket with the same price.
+                Razorpay doesn\'t allow plans to be edited or deleted; unused ones are harmless.</p>
+              <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Length</th><th>Full term</th><th>Subscriptions</th><th>Mode</th><th>Created</th></tr></thead>
+              <tbody>' . ($rows ?: '<tr><td colspan="7" class="muted">None yet. They are created with the first basket subscription.</td></tr>') . '</tbody></table></div>
+            </section>';
+        Response::html(self::page('Plans', $body, 'plans'));
+    }
+
+    // ---------------------------------------------------------------- existing endpoints
 
     /** GET /admin/api/subscriptions */
     public static function apiSubscriptions(Request $request): void
@@ -96,25 +505,12 @@ final class Admin
         foreach (Repo::allPayments() as $payment) {
             $byId[$payment['subscriptionId']][] = $payment;
         }
-        $subs = array_map(
-            static fn (array $s): array => $s + ['payments' => $byId[$s['id']] ?? []],
-            Repo::latestSubscriptions(500)
-        );
-        Response::json($subs);
-    }
-
-    /** POST /admin/subscriptions/{id}/cancel */
-    public static function cancel(Request $request, string $id): void
-    {
-        $sub = Repo::subscriptionById((int) $id);
-        if (!$sub) {
-            Response::text('Subscription not found', 404);
-            return;
-        }
-        $atCycleEnd = (($request->body() ?? [])['when'] ?? null) === 'cycle_end';
-        $rz = Razorpay::cancelSubscription($sub['razorpaySubscriptionId'], $atCycleEnd);
-        Repo::updateSubscription($sub['id'], ['status' => $rz['status'], 'nextChargeAt' => Db::fromUnix($rz['charge_at'] ?? null)]);
-        Response::redirect('/admin');
+        $subs = Repo::latestSubscriptions(500);
+        $items = Repo::itemsForSubscriptions(array_column($subs, 'id'));
+        Response::json(array_map(
+            static fn (array $s): array => $s + ['items' => $items[$s['id']] ?? [], 'payments' => $byId[$s['id']] ?? []],
+            $subs
+        ));
     }
 
     /** POST /admin/daily-check */
@@ -131,7 +527,143 @@ final class Admin
                ' . $summary['missedPayments'] . ' missed payments recovered, ' . $summary['ordersCreated'] . ' orders created.</p>
             <h2>Payment problems</h2>' . $list($summary['needsAttention']) . '
             <h2>Errors</h2>' . $list($summary['errors']) . '
-            <p><a href="/admin">Back to subscriptions</a></p>'));
+            <p><a href="/admin">Back to subscriptions</a></p>', 'subs'));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** Runs a Razorpay call for one subscription, saves the returned status, and goes back to its page. */
+    private static function razorpayAction(string $id, callable $call, string $success): void
+    {
+        $s = Repo::subscriptionById((int) $id);
+        if (!$s) {
+            Response::redirect('/admin?err=' . rawurlencode('Subscription not found.'));
+            return;
+        }
+        try {
+            $rz = $call($s);
+        } catch (RazorpayError $error) {
+            self::back($s['id'], null, 'Razorpay: ' . $error->getMessage());
+            return;
+        }
+        Repo::updateSubscription($s['id'], [
+            'status' => (string) ($rz['status'] ?? $s['status']),
+            'nextChargeAt' => Db::fromUnix($rz['charge_at'] ?? null),
+        ]);
+        Logger::info('Admin action', ['razorpaySubscriptionId' => $s['razorpaySubscriptionId'], 'result' => $success, 'status' => $rz['status'] ?? null]);
+        self::back($s['id'], $success);
+    }
+
+    private static function back(int $id, ?string $message, ?string $error = null): void
+    {
+        $query = http_build_query(array_filter(['msg' => $message, 'err' => $error]));
+        Response::redirect("/admin/subscriptions/$id" . ($query ? "?$query" : ''));
+    }
+
+    /** Form fields => the JSON shape CreateSubscription::validateCustomer expects. */
+    private static function customerBody(array $form): array
+    {
+        $get = static fn (string $k): string => is_string($form[$k] ?? null) ? $form[$k] : '';
+        return [
+            'name' => $get('name'),
+            'email' => $get('email'),
+            'phone' => $get('phone'),
+            'shippingAddress' => [
+                'address1' => $get('address1'), 'address2' => $get('address2'), 'city' => $get('city'),
+                'provinceCode' => $get('provinceCode'), 'zip' => $get('zip'),
+            ],
+        ];
+    }
+
+    private static function fieldErrors(Fields $fields): string
+    {
+        $parts = [];
+        foreach ((array) $fields->errors() as $field => $messages) {
+            $parts[] = preg_replace('/^shippingAddress\./', '', (string) $field) . ': ' . implode(', ', $messages);
+        }
+        return implode('; ', $parts);
+    }
+
+    /** @param array<string, string> $v */
+    private static function customerFields(array $v): string
+    {
+        $val = static fn (string $k): string => self::e($v[$k] ?? '');
+        $states = '<option value="">Select state</option>';
+        foreach (self::STATES as $code => $name) {
+            $states .= '<option value="' . $code . '"' . (($v['provinceCode'] ?? '') === $code ? ' selected' : '') . '>' . self::e($name) . '</option>';
+        }
+        return '<div class="fields">
+            <label class="wide">Full name <input name="name" required maxlength="100" value="' . $val('name') . '"></label>
+            <label>Email <input name="email" type="email" required maxlength="120" value="' . $val('email') . '"></label>
+            <label>Mobile (10 digits) <input name="phone" required inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" value="' . $val('phone') . '"></label>
+            <label class="wide">Address line 1 <input name="address1" required maxlength="200" value="' . $val('address1') . '"></label>
+            <label class="wide">Address line 2 (optional) <input name="address2" maxlength="200" value="' . $val('address2') . '"></label>
+            <label>City <input name="city" required maxlength="100" value="' . $val('city') . '"></label>
+            <label>PIN code <input name="zip" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" value="' . $val('zip') . '"></label>
+            <label class="wide">State <select name="provinceCode" required>' . $states . '</select></label>
+          </div>';
+    }
+
+    /** A one-button POST form; `confirm` asks first (handled by /admin.js). */
+    private static function action(string $url, string $label, ?string $confirm, ?string $title = null, array $hidden = [], string $class = ''): string
+    {
+        $inputs = '';
+        foreach ($hidden as $name => $value) {
+            $inputs .= '<input type="hidden" name="' . self::e($name) . '" value="' . self::e($value) . '">';
+        }
+        return '<form method="post" action="' . self::e($url) . '"' . ($confirm ? ' data-confirm="' . self::e($confirm) . '"' : '') . '>'
+            . $inputs . '<button class="' . $class . '"' . ($title ? ' title="' . self::e($title) . '"' : '') . '>' . self::e($label) . '</button></form>';
+    }
+
+    private static function planText(array $s): string
+    {
+        return $s['planMonths']
+            ? $s['planMonths'] . ' months · ' . (int) $s['discountPercent'] . '% off'
+            : '<span class="muted">Single product</span>';
+    }
+
+    private static function basketSummary(array $lines, array $s): string
+    {
+        if (!$lines) {
+            return 'Plan ' . $s['planId'];
+        }
+        $parts = array_map(static fn (array $l): string => $l['title'] . ' ×' . $l['quantity'], $lines);
+        $text = implode(', ', $parts);
+        return mb_strlen($text) > 90 ? mb_substr($text, 0, 87) . '…' : $text;
+    }
+
+    private static function badge(string $status): string
+    {
+        [$label, $class] = self::STATUSES[$status] ?? [$status, 'muted'];
+        return '<span class="badge ' . $class . '">' . self::e($label) . '</span>';
+    }
+
+    private static function card(string $label, int $count, string $class): string
+    {
+        return '<div class="card"><div class="card-n ' . $class . '">' . $count . '</div><div class="muted">' . self::e($label) . '</div></div>';
+    }
+
+    private static function flash(): string
+    {
+        $html = '';
+        if (is_string($_GET['msg'] ?? null) && $_GET['msg'] !== '') {
+            $html .= '<div class="flash ok">' . self::linkify(self::e(mb_substr($_GET['msg'], 0, 500))) . '</div>';
+        }
+        if (is_string($_GET['err'] ?? null) && $_GET['err'] !== '') {
+            $html .= '<div class="flash err">' . self::e(mb_substr($_GET['err'], 0, 500)) . '</div>';
+        }
+        return $html;
+    }
+
+    /** Makes an (already escaped) Razorpay payment link clickable. */
+    private static function linkify(string $escaped): string
+    {
+        return (string) preg_replace('#https://rzp\.io/[A-Za-z0-9/_-]+#', '<a href="$0" target="_blank" rel="noopener">$0</a>', $escaped);
+    }
+
+    private static function money(int $paise): string
+    {
+        return '₹' . number_format($paise / 100, 2);
     }
 
     private static function e(mixed $value): string
@@ -148,19 +680,75 @@ final class Admin
         return (new \DateTimeImmutable($iso))->setTimezone(new \DateTimeZone('Asia/Kolkata'))->format('j M Y, g:i a');
     }
 
-    private static function page(string $title, string $body): string
+    private static function page(string $title, string $body, string $nav): string
     {
+        $link = static fn (string $key, string $href, string $label): string =>
+            '<a href="' . $href . '"' . ($key === $nav ? ' class="on"' : '') . '>' . $label . '</a>';
         return '<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>' . self::e($title) . '</title>
+<title>' . self::e($title) . ' · Subscriptions admin</title>
 <style>
-  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; color: #1a1a1a; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .5rem; border-bottom: 1px solid #e5e5e5; vertical-align: top; }
-  th { font-weight: 600; background: #fafafa; }
-  .status { font-weight: 600; } .bad { color: #b42318; } .good { color: #067647; }
-  form { display: inline; } button { cursor: pointer; margin: 0 .25rem .25rem 0; }
-  .muted { color: #666; } .notice { background: #fff8e1; padding: .75rem 1rem; margin-bottom: 1rem; }
-</style></head><body>' . $body . '</body></html>';
+  :root { --ink:#1a1a1a; --muted:#667085; --line:#e4e7ec; --bg:#f8f9fb; --good:#067647; --bad:#b42318; --warn:#b54708; --info:#175cd3; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; color: var(--ink); background: var(--bg); }
+  header { background: #fff; border-bottom: 1px solid var(--line); padding: .75rem 1.5rem; display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+  header strong { margin-right: 1rem; }
+  header nav { display: flex; gap: .25rem; flex-wrap: wrap; flex: 1; }
+  header nav a { padding: .35rem .75rem; border-radius: 6px; color: var(--ink); text-decoration: none; }
+  header nav a.on, header nav a:hover { background: var(--bg); }
+  main { padding: 1.5rem; max-width: 1280px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: .25rem 0 .5rem; display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+  h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  a { color: var(--info); }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; background: #fafafa; font-size: 13px; }
+  td.num, th.num { text-align: right; } tr.total td { font-weight: 700; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  .table-wrap table { border: 0; }
+  .muted { color: var(--muted); } .good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); } .info { color: var(--info); }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: .1rem .55rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .85rem 1rem; }
+  .card-n { font-size: 1.6rem; font-weight: 700; }
+  .tabs { display: flex; gap: .25rem; flex-wrap: wrap; margin-bottom: .75rem; }
+  .tab { padding: .4rem .8rem; border-radius: 999px; text-decoration: none; color: var(--ink); background: #fff; border: 1px solid var(--line); }
+  .tab.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .tab .count { opacity: .7; font-size: 12px; }
+  .search { display: flex; gap: .5rem; align-items: center; margin-bottom: .75rem; flex-wrap: wrap; }
+  .search input { flex: 1; min-width: 220px; max-width: 420px; }
+  input, select { font: inherit; padding: .45rem .6rem; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff; width: 100%; }
+  input.qty { width: 5rem; }
+  button, .btn { font: inherit; cursor: pointer; padding: .45rem .9rem; border-radius: 8px; border: 1px solid #d0d5dd; background: #fff; color: var(--ink); text-decoration: none; display: inline-block; }
+  button:hover, .btn:hover { background: var(--bg); }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.danger { color: var(--bad); border-color: #fda29b; }
+  .small { padding: .2rem .6rem; font-size: 13px; }
+  form { display: inline; }
+  form.form, form.search { display: block; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0 1rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 1rem; }
+  .grid section { margin-bottom: 0; } .grid { margin-bottom: 1rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; margin: 0; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem 1rem; margin-bottom: 1rem; }
+  .fields label { display: flex; flex-direction: column; gap: .25rem; font-weight: 600; font-size: 13px; }
+  .fields .wide { grid-column: 1 / -1; }
+  .flash { padding: .75rem 1rem; border-radius: 8px; margin-bottom: 1rem; overflow-wrap: anywhere; }
+  .flash.ok { background: #ecfdf3; color: var(--good); border: 1px solid #abefc6; }
+  .flash.err { background: #fef3f2; color: var(--bad); border: 1px solid #fecdca; }
+  .notice { background: #fffaeb; padding: .75rem 1rem; border-radius: 8px; margin-bottom: 1rem; border: 1px solid #fedf89; }
+  .summary { font-weight: 600; margin: .75rem 0 0; }
+  code { font-size: 12.5px; background: var(--bg); padding: .05rem .3rem; border-radius: 4px; }
+  @media (max-width: 640px) { main { padding: 1rem; } .fields { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr; } }
+</style></head><body>
+<header><strong>Subscriptions admin</strong>
+  <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('plans', '/admin/plans', 'Plans') . '</nav>
+  <form method="post" action="/admin/daily-check" data-confirm="Run the daily check now? It syncs every subscription with Razorpay and creates any missing Shopify orders."><button class="small">Run daily check</button></form>
+</header>
+<main>' . $body . '</main>
+<script src="/admin.js"></script>
+</body></html>';
     }
 }

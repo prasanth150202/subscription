@@ -59,7 +59,16 @@ $routes = [
     ['POST', '#^/api/verify-payment$#', [Payments::class, 'verify']],
     ['GET', '#^/admin$#', [Admin::class, 'index']],
     ['GET', '#^/admin/api/subscriptions$#', [Admin::class, 'apiSubscriptions']],
+    ['GET', '#^/admin/new$#', [Admin::class, 'newForm']],
+    ['GET', '#^/admin/plans$#', [Admin::class, 'plans']],
+    ['POST', '#^/admin/subscriptions$#', [Admin::class, 'create']],
+    ['GET', '#^/admin/subscriptions/(\d+)$#', [Admin::class, 'show']],
+    ['POST', '#^/admin/subscriptions/(\d+)/edit$#', [Admin::class, 'edit']],
     ['POST', '#^/admin/subscriptions/(\d+)/cancel$#', [Admin::class, 'cancel']],
+    ['POST', '#^/admin/subscriptions/(\d+)/pause$#', [Admin::class, 'pause']],
+    ['POST', '#^/admin/subscriptions/(\d+)/resume$#', [Admin::class, 'resume']],
+    ['POST', '#^/admin/subscriptions/(\d+)/sync$#', [Admin::class, 'sync']],
+    ['POST', '#^/admin/subscriptions/(\d+)/delete$#', [Admin::class, 'delete']],
     ['POST', '#^/admin/daily-check$#', [Admin::class, 'dailyCheck']],
 ];
 

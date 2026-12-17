@@ -31,6 +31,113 @@ final class Repo
         return array_map(self::subscription(...), $rows);
     }
 
+    /**
+     * Admin list: newest first, optionally only some statuses and/or matching a search
+     * (name, email, phone, Razorpay subscription id).
+     *
+     * @param list<string>|null $statuses
+     * @return list<array<string, mixed>>
+     */
+    public static function searchSubscriptions(?array $statuses, ?string $search, int $limit): array
+    {
+        $where = [];
+        $params = [];
+        if ($statuses) {
+            $where[] = '"status" IN (' . implode(', ', array_fill(0, count($statuses), '?')) . ')';
+            array_push($params, ...$statuses);
+        }
+        if ($search !== null && $search !== '') {
+            $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%';
+            $where[] = '("name" ILIKE ? OR "email" ILIKE ? OR "phone" ILIKE ? OR "razorpaySubscriptionId" ILIKE ?)';
+            array_push($params, $like, $like, $like, $like);
+        }
+        $sql = 'SELECT * FROM "subscription"' . ($where ? ' WHERE ' . implode(' AND ', $where) : '')
+            . ' ORDER BY "createdAt" DESC LIMIT ' . $limit;
+        return array_map(self::subscription(...), Db::all($sql, $params));
+    }
+
+    /** @return array<string, int> status => number of subscriptions */
+    public static function statusCounts(): array
+    {
+        $counts = [];
+        foreach (Db::all('SELECT "status", COUNT(*) AS "n" FROM "subscription" GROUP BY "status"') as $row) {
+            $counts[(string) $row['status']] = (int) $row['n'];
+        }
+        return $counts;
+    }
+
+    /** @return list<array<string, mixed>> oldest first */
+    public static function paymentsForSubscription(int $subscriptionId): array
+    {
+        $rows = Db::all('SELECT * FROM "payment" WHERE "subscriptionId" = ? ORDER BY "paidAt" NULLS LAST, "id"', [$subscriptionId]);
+        return array_map(self::payment(...), $rows);
+    }
+
+    /**
+     * @param list<int> $subscriptionIds
+     * @return array<int, list<array{shopifyVariantId: string, title: string, quantity: int, unitPricePaise: int}>>
+     */
+    public static function itemsForSubscriptions(array $subscriptionIds): array
+    {
+        if ($subscriptionIds === []) {
+            return [];
+        }
+        $rows = Db::all(
+            'SELECT "subscriptionId", "shopifyVariantId", "title", "quantity", "unitPricePaise" FROM "subscription_item"
+             WHERE "subscriptionId" IN (' . implode(', ', array_fill(0, count($subscriptionIds), '?')) . ') ORDER BY "id"',
+            array_values($subscriptionIds)
+        );
+        $items = [];
+        foreach ($rows as $r) {
+            $items[(int) $r['subscriptionId']][] = [
+                'shopifyVariantId' => (string) $r['shopifyVariantId'],
+                'title' => (string) $r['title'],
+                'quantity' => (int) $r['quantity'],
+                'unitPricePaise' => (int) $r['unitPricePaise'],
+            ];
+        }
+        return $items;
+    }
+
+    /** Changes who and where future orders go to. A new email means the Shopify customer is looked up again. */
+    public static function updateCustomer(int $id, string $name, string $email, string $phone, array $shippingAddress, bool $resetShopifyCustomer): void
+    {
+        Db::run(
+            'UPDATE "subscription" SET "name" = ?, "email" = ?, "phone" = ?, "shippingAddress" = CAST(? AS jsonb), "updatedAt" = now()'
+            . ($resetShopifyCustomer ? ', "shopifyCustomerId" = NULL' : '') . ' WHERE "id" = ?',
+            [$name, $email, $phone, json_encode($shippingAddress, JSON_UNESCAPED_UNICODE), $id]
+        );
+    }
+
+    /** Removes a subscription with its items and payments (only used for drafts that were never paid). */
+    public static function deleteSubscription(int $id): void
+    {
+        Db::run('DELETE FROM "subscription" WHERE "id" = ?', [$id]);
+    }
+
+    /** @return list<array{planId: string, razorpayKeyId: string, amountPaise: int, months: int, createdAt: ?string, total: int, running: int}> */
+    public static function plansWithUsage(): array
+    {
+        $placeholders = implode(', ', array_fill(0, count(self::FINAL_STATUSES), '?'));
+        $rows = Db::all(
+            "SELECT p.\"planId\", p.\"razorpayKeyId\", p.\"amountPaise\", p.\"months\", p.\"createdAt\",
+                    COUNT(s.\"id\") AS \"total\",
+                    COUNT(s.\"id\") FILTER (WHERE s.\"status\" NOT IN ($placeholders) AND s.\"status\" <> 'created') AS \"running\"
+             FROM \"razorpay_plan\" p LEFT JOIN \"subscription\" s ON s.\"planId\" = p.\"planId\"
+             GROUP BY p.\"id\" ORDER BY p.\"createdAt\" DESC",
+            self::FINAL_STATUSES
+        );
+        return array_map(static fn (array $r): array => [
+            'planId' => (string) $r['planId'],
+            'razorpayKeyId' => (string) $r['razorpayKeyId'],
+            'amountPaise' => (int) $r['amountPaise'],
+            'months' => (int) $r['months'],
+            'createdAt' => Db::iso($r['createdAt']),
+            'total' => (int) $r['total'],
+            'running' => (int) $r['running'],
+        ], $rows);
+    }
+
     /** @return list<array<string, mixed>> */
     public static function openSubscriptions(): array
     {
