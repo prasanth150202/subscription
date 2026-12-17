@@ -93,6 +93,12 @@ final class Razorpay
         ]);
     }
 
+    /** A payment with its card details (network, last 4) expanded. */
+    public static function fetchPayment(string $paymentId): array
+    {
+        return self::request('GET', '/payments/' . rawurlencode($paymentId) . '?expand[]=card');
+    }
+
     /** Pauses an active subscription now; no charges until it is resumed. */
     public static function pauseSubscription(string $subscriptionId): array
     {

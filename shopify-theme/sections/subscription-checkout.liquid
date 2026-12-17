@@ -1,0 +1,243 @@
+{%- comment -%}
+  Subscription checkout result page (/pages/subscriptioncheckout).
+  The subscription app sends customers here after Razorpay Checkout with:
+    ?status=success|failed|cancelled|timeout&subscription_id=sub_…&payment_id=pay_…&token=…
+    and on failure also error_code, error_reason, error_step, error_source, error_description.
+  The page then loads the details from the app: GET {api_url}/api/subscriptions/status
+  (payment, method, products, plan, Shopify order number), polling until the order is created.
+  Self-contained: all CSS/JS is scoped to #sc-{{ section.id }}.
+{%- endcomment -%}
+{%- assign sid = section.id -%}
+<style>
+#sc-{{ sid }}{--sc-bg:{{ section.settings.bg }};--sc-card:{{ section.settings.card_bg }};--sc-ink:{{ section.settings.ink }};--sc-green:{{ section.settings.green }};--sc-yellow:{{ section.settings.yellow }};--sc-orange:{{ section.settings.orange }};--sc-red:#B42318;--sc-muted:#5C5A52;--sc-line:#EADFC8;background:var(--sc-bg);color:var(--sc-ink);padding:48px 16px 64px}
+#sc-{{ sid }} *{box-sizing:border-box}
+#sc-{{ sid }} [hidden]{display:none!important}
+#sc-{{ sid }} .sc-wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+#sc-{{ sid }} .sc-card{background:var(--sc-card);border:1.5px solid var(--sc-ink);border-radius:24px;padding:28px 26px;box-shadow:5px 5px 0 var(--sc-ink)}
+#sc-{{ sid }} .sc-hero{text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+#sc-{{ sid }} .sc-icon{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:800;border:1.5px solid var(--sc-ink);background:var(--sc-yellow)}
+#sc-{{ sid }} .is-success .sc-icon{background:var(--sc-green);color:#FDF4E3}
+#sc-{{ sid }} .is-failed .sc-icon{background:#FDE3DE;color:var(--sc-red)}
+#sc-{{ sid }} .sc-h{margin:0;font-family:var(--font-heading-family,inherit);font-weight:800;font-size:clamp(24px,4vw,36px);line-height:1.1;text-transform:uppercase}
+#sc-{{ sid }} .sc-p{margin:0;font-size:15px;line-height:1.55;color:var(--sc-muted);max-width:560px}
+#sc-{{ sid }} .sc-progress{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;background:var(--sc-bg);border:1px solid var(--sc-line);border-radius:999px;padding:8px 16px}
+#sc-{{ sid }} .sc-spin{width:16px;height:16px;border-radius:50%;border:2.5px solid var(--sc-line);border-top-color:var(--sc-green);animation:sc-spin .8s linear infinite}
+@keyframes sc-spin{to{transform:rotate(360deg)}}
+#sc-{{ sid }} .sc-h2{margin:0 0 14px;font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--sc-muted)}
+#sc-{{ sid }} .sc-rows{display:flex;flex-direction:column;gap:9px;font-size:14.5px}
+#sc-{{ sid }} .sc-row{display:flex;justify-content:space-between;gap:16px;align-items:baseline}
+#sc-{{ sid }} .sc-row span{color:var(--sc-muted)}
+#sc-{{ sid }} .sc-row strong{text-align:right;overflow-wrap:anywhere}
+#sc-{{ sid }} .sc-row.is-total{border-top:1.5px dashed var(--sc-line);padding-top:12px;margin-top:4px;font-size:17px}
+#sc-{{ sid }} .sc-row.is-disc strong{color:var(--sc-green)}
+#sc-{{ sid }} .sc-items{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+#sc-{{ sid }} .sc-item{display:flex;justify-content:space-between;gap:12px;background:var(--sc-bg);border:1px solid var(--sc-line);border-radius:12px;padding:10px 12px;font-size:14px}
+#sc-{{ sid }} .sc-order{font-size:28px;font-weight:800}
+#sc-{{ sid }} .sc-err{background:#FDE3DE;color:#7A1A0E;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.45}
+#sc-{{ sid }} .sc-err code{font-size:12px}
+#sc-{{ sid }} .sc-btns{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+#sc-{{ sid }} .sc-btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:12px 24px;border-radius:999px;border:1.5px solid var(--sc-ink);font-weight:800;font-size:15px;text-decoration:none;color:var(--sc-ink);background:var(--sc-card);box-shadow:3px 3px 0 var(--sc-ink)}
+#sc-{{ sid }} .sc-btn.is-primary{background:var(--sc-orange);color:#fff}
+#sc-{{ sid }} .sc-note{font-size:12.5px;color:var(--sc-muted);text-align:center;margin:0}
+@media (max-width:599px){
+  #sc-{{ sid }}{padding:24px 12px 40px}
+  #sc-{{ sid }} .sc-card{padding:20px 16px;border-radius:18px;box-shadow:4px 4px 0 var(--sc-ink)}
+  #sc-{{ sid }} .sc-rows{font-size:13.5px}
+  #sc-{{ sid }} .sc-btn{width:100%}
+}
+@media (prefers-reduced-motion:reduce){#sc-{{ sid }} .sc-spin{animation:none}}
+</style>
+
+<section id="sc-{{ sid }}" data-api="{{ section.settings.api_url | strip | escape }}" data-retry="{{ section.settings.retry_url | default: '/' | escape }}" data-cur="{{ section.settings.currency_symbol | escape }}">
+  <div class="sc-wrap">
+    <div class="sc-card sc-hero" data-f="hero" aria-live="polite">
+      <div class="sc-icon" data-f="icon" aria-hidden="true">…</div>
+      <h1 class="sc-h" data-f="title">Checking your payment</h1>
+      <p class="sc-p" data-f="text">One moment while we load your subscription.</p>
+      <div class="sc-progress" data-f="progress" hidden><span class="sc-spin"></span><span data-f="progress-text">Confirming your order…</span></div>
+      <div class="sc-err" data-f="error" hidden></div>
+      <div class="sc-btns" data-f="btns"></div>
+    </div>
+
+    <div class="sc-card" data-f="order-card" hidden>
+      <h2 class="sc-h2">Your order</h2>
+      <div class="sc-rows">
+        <div class="sc-row"><span>Order number</span><strong class="sc-order" data-f="order"></strong></div>
+        <div class="sc-row"><span>Status</span><strong data-f="sub-status"></strong></div>
+      </div>
+    </div>
+
+    <div class="sc-card" data-f="plan-card" hidden>
+      <h2 class="sc-h2">Your subscription</h2>
+      <div class="sc-items" data-f="items"></div>
+      <div class="sc-rows">
+        <div class="sc-row"><span>Plan</span><strong data-f="plan"></strong></div>
+        <div class="sc-row"><span>Basket value</span><strong data-f="basket"></strong></div>
+        <div class="sc-row is-disc"><span data-f="disc-lbl">Subscription discount</span><strong data-f="disc"></strong></div>
+        <div class="sc-row is-total"><span>Charged every month</span><strong data-f="monthly"></strong></div>
+        <div class="sc-row"><span>Deliveries paid</span><strong data-f="charges"></strong></div>
+        <div class="sc-row"><span>Next charge</span><strong data-f="next"></strong></div>
+      </div>
+    </div>
+
+    <div class="sc-card" data-f="pay-card" hidden>
+      <h2 class="sc-h2">Payment details</h2>
+      <div class="sc-rows">
+        <div class="sc-row"><span>Amount</span><strong data-f="pay-amount"></strong></div>
+        <div class="sc-row"><span>Paid with</span><strong data-f="pay-method"></strong></div>
+        <div class="sc-row"><span>Payment ID</span><strong data-f="pay-id"></strong></div>
+        <div class="sc-row"><span>Subscription ID</span><strong data-f="sub-id"></strong></div>
+        <div class="sc-row"><span>Date</span><strong data-f="pay-date"></strong></div>
+      </div>
+    </div>
+
+    {%- if section.settings.help_text != blank -%}<p class="sc-note">{{ section.settings.help_text | escape }}</p>{%- endif -%}
+  </div>
+
+  <script>
+  (function(){
+    var R=document.getElementById('sc-{{ sid }}');if(!R||R.__sc)return;R.__sc=1;
+    var API=(R.dataset.api||'').replace(/\/+$/,''),RETRY=R.dataset.retry||'/',CUR=R.dataset.cur||'₹';
+    var $=function(f){return R.querySelector('[data-f="'+f+'"]')};
+    var set=function(f,t){var n=$(f);if(n)n.textContent=t==null?'':String(t)};
+    var show=function(f,on){var n=$(f);if(n)n.hidden=!on};
+    var qs=new URLSearchParams(location.search),P={};
+    ['status','subscription_id','payment_id','token','error_code','error_reason','error_step','error_source','error_description'].forEach(function(k){P[k]=(qs.get(k)||'').trim()});
+    var money=function(p){return p==null?'—':CUR+(p/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})};
+    var date=function(iso){if(!iso)return'—';try{return new Date(iso).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})}catch(e){return iso}};
+    var POLL_MS=3000,POLL_MAX=30,polls=0,last=null;
+
+    function hero(kind,icon,title,text){var h=$('hero');h.classList.remove('is-success','is-failed');if(kind)h.classList.add('is-'+kind);set('icon',icon);set('title',title);set('text',text)}
+    function buttons(list){var b=$('btns');b.innerHTML='';list.forEach(function(x){var a=document.createElement('a');a.className='sc-btn'+(x.primary?' is-primary':'');a.href=x.href;a.textContent=x.label;if(x.ext){a.rel='noopener'}b.appendChild(a)})}
+    function errorBox(lines){var e=$('error');e.innerHTML='';if(!lines.length){e.hidden=true;return}lines.forEach(function(l,i){var d=document.createElement('div');if(l.code){var c=document.createElement('code');c.textContent=l.text;d.appendChild(c)}else{d.textContent=l.text}e.appendChild(d)});e.hidden=false}
+    function retryButtons(d){var list=[];if(d&&d.paymentLink)list.push({label:'Complete payment',href:d.paymentLink,primary:true,ext:true});list.push({label:d&&d.paymentLink?'Change my basket':'Try again',href:RETRY,primary:!(d&&d.paymentLink)});buttons(list)}
+
+    // Fill the detail cards from the status API.
+    function details(d){
+      var s=d.subscription||{},items=d.items||[];
+      if(items.length||s.monthlyAmountPaise){
+        var box=$('items');box.innerHTML='';
+        items.forEach(function(it){var row=document.createElement('div');row.className='sc-item';var a=document.createElement('span');a.textContent=it.title+' × '+it.quantity;var b=document.createElement('strong');b.textContent=money(it.lineTotalPaise);row.appendChild(a);row.appendChild(b);box.appendChild(row)});
+        set('plan',s.planMonths?s.planMonths+' months · '+s.discountPercent+'% off':'Monthly subscription');
+        set('basket',money(s.basketTotalPaise));
+        set('disc-lbl','Subscription discount ('+(s.discountPercent||0)+'%)');
+        set('disc',s.basketTotalPaise!=null&&s.monthlyAmountPaise!=null?'−'+money(s.basketTotalPaise-s.monthlyAmountPaise):'—');
+        set('monthly',money(s.monthlyAmountPaise));
+        set('charges',s.chargesTotal?s.chargesPaid+' of '+s.chargesTotal:String(s.chargesPaid||0));
+        set('next',date(s.nextChargeAt));
+        show('plan-card',true);
+      }
+      if(d.payment){
+        set('pay-amount',money(d.payment.amountPaise));set('pay-method',d.payment.methodLabel||'Online payment');
+        set('pay-id',d.payment.id);set('sub-id',s.id);set('pay-date',date(d.payment.paidAt));show('pay-card',true);
+      }
+      if(d.order){set('order',d.order.name);set('sub-status',s.statusLabel||s.status);show('order-card',true)}
+    }
+
+    function load(){
+      var q=new URLSearchParams({subscription_id:P.subscription_id,token:P.token});if(P.payment_id)q.set('payment_id',P.payment_id);
+      return fetch(API+'/api/subscriptions/status?'+q.toString(),{headers:{Accept:'application/json'}})
+        .then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok)throw j;return j})});
+    }
+
+    // Successful payment: wait for the webhook to create the Shopify order.
+    function success(){
+      hero('success','✓','Payment successful','Thank you! Your subscription is set up. We are creating your order now.');
+      show('progress',true);set('progress-text','Confirming your order…');
+      load().then(function(d){last=d;details(d);
+        var name=(d.customer&&d.customer.firstName)?', '+d.customer.firstName:'';
+        if(d.state==='confirmed'){
+          show('progress',false);
+          hero('success','✓','Order confirmed'+name+'!','Your first box is on its way. You\'ll get an email confirmation, and we\'ll charge '+money(d.subscription.monthlyAmountPaise)+' automatically each month.');
+          buttons([{label:'Continue shopping',href:'/',primary:true}]);return;
+        }
+        if(d.state==='processing'&&++polls<POLL_MAX){setTimeout(success,POLL_MS);return}
+        if(d.state==='processing'){
+          show('progress',false);
+          hero('success','✓','Payment received'+name,'Your order is taking a little longer to confirm. It will appear in your email shortly; no need to pay again.');
+          buttons([{label:'Continue shopping',href:'/',primary:true}]);return;
+        }
+        // The app sees something else (e.g. a failed first charge): show that instead.
+        show('progress',false);other(d);
+      }).catch(function(){
+        if(++polls<5){setTimeout(success,POLL_MS);return}
+        show('progress',false);
+        hero('success','✓','Payment successful','We couldn\'t load your order details right now, but your payment went through. You\'ll get an email confirmation shortly.');
+        if(P.payment_id)errorBox([{text:'Payment ID: '+P.payment_id,code:true}]);
+        buttons([{label:'Continue shopping',href:'/',primary:true}]);
+      });
+    }
+
+    function failed(){
+      hero('failed','!','Payment failed',P.error_description||'Your payment did not go through. You have not been charged for the subscription.');
+      var lines=[];
+      if(P.error_reason||P.error_code)lines.push({text:'Reason: '+(P.error_reason||P.error_code).replace(/_/g,' ')});
+      if(P.error_step)lines.push({text:'Step: '+P.error_step.replace(/_/g,' ')});
+      if(P.payment_id)lines.push({text:'Payment ID: '+P.payment_id,code:true});
+      lines.push({text:'If money was deducted, it is refunded automatically by your bank within 5–7 working days.'});
+      errorBox(lines);retryButtons(null);
+      if(P.subscription_id&&P.token)load().then(function(d){
+        // A retry may already have succeeded: show the real outcome.
+        if(d.state==='confirmed'||d.state==='processing'){errorBox([]);success();return}
+        details(d);retryButtons(d);
+      }).catch(function(){});
+    }
+
+    function notPaid(kind){
+      var t=kind==='timeout'
+        ?['Payment window timed out','The payment window was open too long and closed for your security. No money has been taken.']
+        :['Payment cancelled','You closed the payment window before finishing. No money has been taken.'];
+      hero('', kind==='timeout'?'⏱':'×',t[0],t[1]+' Your basket is saved below; you can finish paying any time.');
+      retryButtons(null);
+      if(P.subscription_id&&P.token)load().then(function(d){
+        if(d.state==='confirmed'||d.state==='processing'){success();return}
+        details(d);retryButtons(d);
+      }).catch(function(){});
+    }
+
+    // States the status API can report that don't match the link (e.g. halted, cancelled).
+    function other(d){
+      var map={
+        payment_problem:['!','Payment problem','We couldn\'t collect your last payment. Razorpay will retry automatically; please make sure your account or card has enough balance.'],
+        paused:['‖','Subscription paused','Your subscription is paused. Contact us to resume it.'],
+        ended:['✓','Subscription ended','This subscription is no longer active.'],
+        awaiting_payment:['…','Payment not completed','We haven\'t received the payment for this subscription yet.']
+      },m=map[d.state]||map.awaiting_payment;
+      hero(d.state==='payment_problem'?'failed':'',m[0],m[1],m[2]);
+      details(d);retryButtons(d);
+    }
+
+    if(!API){hero('failed','!','Setup needed','The subscription app URL is missing in the theme editor.');return}
+    if(!P.subscription_id||!P.token){
+      hero('','?','Nothing to show here','This page shows the result of a subscription payment. Start from your basket to subscribe.');
+      buttons([{label:'Build your basket',href:RETRY,primary:true}]);return;
+    }
+    if(P.status==='success')success();
+    else if(P.status==='failed')failed();
+    else if(P.status==='timeout'||P.status==='cancelled')notPaid(P.status);
+    else load().then(function(d){if(d.state==='confirmed'||d.state==='processing')success();else other(d)}).catch(function(){hero('failed','!','Link expired','This link is no longer valid.');buttons([{label:'Build your basket',href:RETRY,primary:true}])});
+  })();
+  </script>
+</section>
+
+{% schema %}
+{
+  "name": "Subscription result",
+  "tag": "div",
+  "class": "section-subscription-result",
+  "settings": [
+    { "type": "text", "id": "api_url", "label": "Subscription app URL", "default": "https://eager-azure-newt-05.hostingersite.com", "info": "The app must allow this store's domain (STORE_URL in its .env)." },
+    { "type": "url", "id": "retry_url", "label": "\"Try again\" / basket page", "info": "Where customers go to change their basket or start again." },
+    { "type": "text", "id": "currency_symbol", "label": "Currency symbol", "default": "₹" },
+    { "type": "text", "id": "help_text", "label": "Help note", "default": "Questions about your subscription? Reply to your confirmation email and we'll help." },
+    { "type": "header", "content": "Colours" },
+    { "type": "color", "id": "bg", "label": "Background", "default": "#FDF4E3" },
+    { "type": "color", "id": "card_bg", "label": "Card background", "default": "#FFF5DC" },
+    { "type": "color", "id": "ink", "label": "Text and outlines", "default": "#15130F" },
+    { "type": "color", "id": "green", "label": "Green (success)", "default": "#355E43" },
+    { "type": "color", "id": "yellow", "label": "Yellow accent", "default": "#F4BA3D" },
+    { "type": "color", "id": "orange", "label": "Button", "default": "#E85B2E" }
+  ],
+  "presets": [{ "name": "Subscription result" }]
+}
+{% endschema %}

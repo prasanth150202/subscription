@@ -63,7 +63,7 @@ final class Admin
         'UK' => 'Uttarakhand', 'WB' => 'West Bengal',
     ];
 
-    /** HTTP Basic auth: any username, the password must equal ADMIN_PASSWORD. Returns false after sending a 401. */
+    /** HTTP Basic auth: any , the password must equal ADMIN_PASSWORD. Returns false after sending a 401. */
     public static function requireAdmin(Request $request): bool
     {
         $parts = explode(' ', $request->header('authorization') ?? '', 2);

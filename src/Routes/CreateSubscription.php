@@ -12,6 +12,7 @@ use App\Logger;
 use App\Repo;
 use App\Services\BasketError;
 use App\Services\BasketSubscriptions;
+use App\Services\CheckoutResult;
 use App\Services\Razorpay;
 use App\Services\RazorpayError;
 use App\Services\Shopify;
@@ -138,19 +139,36 @@ final class CreateSubscription
         Response::json($response, 201);
     }
 
-    /** `checkout` can be passed straight to `new Razorpay(options).open()` on the storefront. */
+    /**
+     * `checkout` can be passed straight to `new Razorpay(options).open()` on the storefront (with
+     * redirect: true). `result` has the result-page links for what Razorpay doesn't report back:
+     * the customer closing the window (cancelledUrl) or the window timing out (timeoutUrl).
+     */
     private static function checkoutResponse(array $rzSubscription, array $input, string $name, string $description): array
     {
+        $id = (string) $rzSubscription['id'];
+        $timeout = Config::int('CHECKOUT_TIMEOUT_SECONDS');
+        $checkout = [
+            'key' => Config::str('RAZORPAY_KEY_ID'),
+            'subscription_id' => $id,
+            'name' => $name,
+            'description' => $description,
+            'callback_url' => Config::str('APP_URL') . '/api/subscriptions/callback?subscription_id=' . rawurlencode($id),
+            'prefill' => ['name' => $input['name'], 'email' => $input['email'], 'contact' => $input['phone']],
+        ];
+        if ($timeout > 0) {
+            $checkout['timeout'] = $timeout;
+        }
         return [
-            'subscriptionId' => $rzSubscription['id'],
+            'subscriptionId' => $id,
             'shortUrl' => $rzSubscription['short_url'] ?? null,
-            'checkout' => [
-                'key' => Config::str('RAZORPAY_KEY_ID'),
-                'subscription_id' => $rzSubscription['id'],
-                'name' => $name,
-                'description' => $description,
-                'callback_url' => Config::str('APP_URL') . '/api/subscriptions/callback',
-                'prefill' => ['name' => $input['name'], 'email' => $input['email'], 'contact' => $input['phone']],
+            'checkout' => $checkout,
+            'result' => [
+                'pageUrl' => Config::str('CHECKOUT_RESULT_URL'),
+                'cancelledUrl' => CheckoutResult::url('cancelled', $id),
+                'timeoutUrl' => CheckoutResult::url('timeout', $id),
+                'timeoutSeconds' => $timeout,
+                'statusUrl' => Config::str('APP_URL') . '/api/subscriptions/status',
             ],
         ];
     }

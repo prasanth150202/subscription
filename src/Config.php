@@ -153,6 +153,15 @@ final class Config
         }
         $v['STORE_URL'] = rtrim((string) $storeUrl, '/');
 
+        // Where customers land after Razorpay Checkout (success, failure, cancelled, timed out).
+        $resultUrl = $raw('CHECKOUT_RESULT_URL');
+        if ($resultUrl !== null && !$isUrl($resultUrl)) {
+            $errors[] = 'CHECKOUT_RESULT_URL: must be a full URL, e.g. https://your-store.com/pages/subscriptioncheckout';
+        }
+        $v['CHECKOUT_RESULT_URL'] = rtrim($resultUrl ?? $v['STORE_URL'] . '/pages/subscriptioncheckout', '/');
+        // Razorpay Checkout closes itself after this many seconds (0 = never).
+        $v['CHECKOUT_TIMEOUT_SECONDS'] = $integer('CHECKOUT_TIMEOUT_SECONDS', 900, 0, 86400);
+
         // Email is optional: without SMTP settings, emails are written to the log instead.
         $v['SMTP_HOST'] = $raw('SMTP_HOST');
         $v['SMTP_PORT'] = $integer('SMTP_PORT', 587, 1, 65535);

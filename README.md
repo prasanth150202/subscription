@@ -51,7 +51,8 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | --- | --- | --- |
 | GET | `/health` | Status and database check |
 | POST | `/api/subscriptions` | Storefront starts a subscription |
-| POST | `/api/subscriptions/callback` | Razorpay Checkout redirect after authorization |
+| POST | `/api/subscriptions/callback` | Razorpay Checkout redirect; sends the customer to `CHECKOUT_RESULT_URL` |
+| GET | `/api/subscriptions/status` | Result page details (needs the link's token): state, plan, products, payment, order |
 | POST | `/api/create-order`, `/api/verify-payment` | One-time payments (demo page: `/checkout.html`) |
 | POST | `/webhooks/razorpay` | Razorpay webhooks |
 | GET | `/admin` | Admin (HTTP Basic auth, password `ADMIN_PASSWORD`): subscriptions by status, search |
@@ -82,6 +83,20 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 - The server creates (or reuses) a Razorpay monthly plan for that amount, and the subscription runs for `planMonths` charges.
 - Each order lists every product at the price locked in at signup, with the plan discount as a discount code (`SUBSCRIPTION-6M-30OFF`), so the order total equals the amount charged.
 - Without `items`, the request is the original single-product one (`planId` + `shopifyVariantId`).
+
+### After payment: the result page
+
+Customers land on `CHECKOUT_RESULT_URL` (default `STORE_URL/pages/subscriptioncheckout`). The theme files are in `shopify-theme/` (section `subscription-checkout.liquid` and template `page.subscriptioncheckout.json`).
+
+| Scenario | Who sends them | Link |
+| --- | --- | --- |
+| Paid | Razorpay → `/api/subscriptions/callback` | `?status=success&subscription_id=…&payment_id=…&token=…` |
+| Payment failed | Razorpay → callback (error fields) | `?status=failed&…&error_code=…&error_reason=…&error_step=…&error_source=…&error_description=…` |
+| Bad signature | callback | `?status=failed&error_code=SIGNATURE_MISMATCH&…` |
+| Window closed | storefront, `result.cancelledUrl` from `POST /api/subscriptions` | `?status=cancelled&subscription_id=…&token=…` |
+| Window timed out (`CHECKOUT_TIMEOUT_SECONDS`) | storefront, `result.timeoutUrl` | `?status=timeout&subscription_id=…&token=…` |
+
+The link holds no personal data. The page calls `GET /api/subscriptions/status?subscription_id=…&payment_id=…&token=…`, which returns `state` (`confirmed`, `processing`, `awaiting_payment`, `payment_problem`, `paused`, `ended`), the plan, products, payment (amount, method such as "UPI · s•••@okhdfc" or "Visa card •••• 1111", date), the Shopify order number once the webhook has created it, and for unpaid subscriptions `paymentLink` to finish paying the same subscription. The page polls while `state` is `processing`.
 
 ## Layout
 

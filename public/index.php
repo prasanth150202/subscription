@@ -24,6 +24,7 @@ use App\Routes\Admin;
 use App\Routes\Callback;
 use App\Routes\CreateSubscription;
 use App\Routes\Payments;
+use App\Routes\SubscriptionStatus;
 use App\Routes\Webhooks;
 
 try {
@@ -55,6 +56,7 @@ $routes = [
     ['POST', '#^/webhooks/razorpay$#', [Webhooks::class, 'razorpay']],
     ['POST', '#^/api/subscriptions$#', [CreateSubscription::class, 'handle']],
     ['POST', '#^/api/subscriptions/callback$#', [Callback::class, 'handle']],
+    ['GET', '#^/api/subscriptions/status$#', [SubscriptionStatus::class, 'handle']],
     ['POST', '#^/api/create-order$#', [Payments::class, 'createOrder']],
     ['POST', '#^/api/verify-payment$#', [Payments::class, 'verify']],
     ['GET', '#^/admin$#', [Admin::class, 'index']],
@@ -82,6 +84,10 @@ try {
             return;
         }
         if ($method === 'POST' && $path === '/api/create-order' && !Security::rateLimit($request, 'create-order', 30, 900)) {
+            return;
+        }
+        // The result page polls this every few seconds until the order exists.
+        if ($method === 'GET' && $path === '/api/subscriptions/status' && !Security::rateLimit($request, 'status', 300, 900)) {
             return;
         }
     }
