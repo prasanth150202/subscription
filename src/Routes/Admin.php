@@ -85,8 +85,20 @@ final class Admin
     /** Browsers resend Basic auth on cross-site form posts, so POSTs must come from this site. */
     public static function sameOriginPosts(Request $request): bool
     {
+        // The site-wide "no-referrer" policy makes browsers send "Origin: null" (and no Referer) on form
+        // posts, so admin pages send their origin to themselves (and to nobody else).
+        header('Referrer-Policy: same-origin');
         if ($request->method !== 'POST') {
             return true;
+        }
+        // Modern browsers say directly whether the request came from this site.
+        $fetchSite = $request->header('sec-fetch-site');
+        if ($fetchSite === 'same-origin') {
+            return true;
+        }
+        if ($fetchSite === 'cross-site' || $fetchSite === 'same-site') {
+            Response::text('Cross-site request blocked', 403);
+            return false;
         }
         $source = $request->header('origin') ?? $request->header('referer');
         $parts = $source ? parse_url($source) : false;
