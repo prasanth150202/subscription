@@ -35,7 +35,7 @@ final class Orders
                 Repo::updateSubscription($sub['id'], ['shopifyCustomerId' => $sub['shopifyCustomerId']]);
             }
 
-            $order = Shopify::createPaidOrder([
+            $orderInput = [
                 'customerId' => $sub['shopifyCustomerId'],
                 'email' => $sub['email'],
                 'name' => $sub['name'],
@@ -45,20 +45,38 @@ final class Orders
                 'amountPaise' => $payment['amountPaise'],
                 'razorpayPaymentId' => $payment['razorpayPaymentId'],
                 'razorpaySubscriptionId' => $sub['razorpaySubscriptionId'],
-            ] + self::basketOrderFields($sub, $payment));
+            ] + self::basketOrderFields($sub, $payment);
+
+            try {
+                $order = Shopify::createPaidOrder($orderInput);
+            } catch (ShopifyError $error) {
+                // The customer has paid, so the order must exist even if Shopify refuses it for stock
+                // (products set to "stop selling when out of stock"). Retry ignoring the stock policy,
+                // which can take stock below zero, and tell the admin.
+                if (!str_starts_with($error->getMessage(), 'orderCreate failed')) {
+                    throw $error;
+                }
+                Logger::warn('Order refused, retrying without the stock check', ['paymentId' => $payment['razorpayPaymentId'], 'err' => $error->getMessage()]);
+                $order = Shopify::createPaidOrder(['inventoryBehaviour' => 'DECREMENT_IGNORING_POLICY'] + $orderInput);
+                $stockAlert = "Order {$order['name']} for paid subscription {$sub['razorpaySubscriptionId']} was first refused by Shopify:\n"
+                    . $error->getMessage() . "\n\nIt was created anyway because the customer has paid. Check stock for its products; some may now be below zero.";
+            }
 
             Db::run(
                 'UPDATE "payment" SET "shopifyOrderId" = ?, "shopifyOrderName" = ? WHERE "id" = ?',
                 [$order['id'], $order['name'], $payment['id']]
             );
             Logger::info('Created Shopify order', ['paymentId' => $payment['razorpayPaymentId'], 'order' => $order['name']]);
-            return ['order' => $order, 'payment' => $payment, 'sub' => $sub];
+            return ['order' => $order, 'payment' => $payment, 'sub' => $sub, 'stockAlert' => $stockAlert ?? null];
         });
 
         if (!$result) {
             return null;
         }
-        Email::sendPaymentReceipt($result['sub']['email'], $result['sub']['name'], $result['payment']['amountPaise'], $result['order']['name']);
+        if ($result['stockAlert']) {
+            Email::sendAdminAlert("Order {$result['order']['name']} created beyond stock", $result['stockAlert']);
+        }
+        Email::sendPaymentReceipt($result['sub']['email'], $result['sub']['name'], $result['payment']['amountPaise'], $result['order']['name'], ManageLink::url($result['sub']['razorpaySubscriptionId']));
         return $result['order']['name'];
     }
 

@@ -22,6 +22,7 @@ use App\Http\Security;
 use App\Logger;
 use App\Routes\Admin;
 use App\Routes\Callback;
+use App\Routes\ManageSubscription;
 use App\Routes\CreateSubscription;
 use App\Routes\Payments;
 use App\Routes\SubscriptionStatus;
@@ -57,6 +58,8 @@ $routes = [
     ['POST', '#^/api/subscriptions$#', [CreateSubscription::class, 'handle']],
     ['POST', '#^/api/subscriptions/callback$#', [Callback::class, 'handle']],
     ['GET', '#^/api/subscriptions/status$#', [SubscriptionStatus::class, 'handle']],
+    ['GET', '#^/api/subscriptions/manage$#', [ManageSubscription::class, 'show']],
+    ['POST', '#^/api/subscriptions/cancel$#', [ManageSubscription::class, 'cancel']],
     ['POST', '#^/api/create-order$#', [Payments::class, 'createOrder']],
     ['POST', '#^/api/verify-payment$#', [Payments::class, 'verify']],
     ['GET', '#^/admin$#', [Admin::class, 'index']],
@@ -88,6 +91,12 @@ try {
         }
         // The result page polls this every few seconds until the order exists.
         if ($method === 'GET' && $path === '/api/subscriptions/status' && !Security::rateLimit($request, 'status', 300, 900)) {
+            return;
+        }
+        if ($method === 'GET' && $path === '/api/subscriptions/manage' && !Security::rateLimit($request, 'manage', 120, 900)) {
+            return;
+        }
+        if ($method === 'POST' && $path === '/api/subscriptions/cancel' && !Security::rateLimit($request, 'cancel', 10, 900)) {
             return;
         }
     }

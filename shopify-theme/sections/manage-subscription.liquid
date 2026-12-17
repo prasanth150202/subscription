@@ -1,0 +1,201 @@
+{%- comment -%}
+  Manage subscription page (/pages/manage-subscription).
+  Customers open it from the link in their emails or the "Manage subscription" button on the result page:
+    ?subscription_id=sub_…&token=…
+  It loads GET {api_url}/api/subscriptions/manage and cancels with POST {api_url}/api/subscriptions/cancel.
+  Policy (set on the server): an active subscription ends after the month already paid for; anything
+  else is cancelled straight away. No login needed: the token only opens this one subscription.
+  Self-contained: all CSS/JS is scoped to #ms-{{ section.id }}.
+{%- endcomment -%}
+{%- assign sid = section.id -%}
+<style>
+#ms-{{ sid }}{--ms-bg:{{ section.settings.bg }};--ms-card:{{ section.settings.card_bg }};--ms-ink:{{ section.settings.ink }};--ms-green:{{ section.settings.green }};--ms-yellow:{{ section.settings.yellow }};--ms-orange:{{ section.settings.orange }};--ms-red:#B42318;--ms-muted:#5C5A52;--ms-line:#EADFC8;background:var(--ms-bg);color:var(--ms-ink);padding:48px 16px 64px}
+#ms-{{ sid }} *{box-sizing:border-box}
+#ms-{{ sid }} [hidden]{display:none!important}
+#ms-{{ sid }} .ms-wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+#ms-{{ sid }} .ms-card{background:var(--ms-card);border:1.5px solid var(--ms-ink);border-radius:24px;padding:28px 26px;box-shadow:5px 5px 0 var(--ms-ink)}
+#ms-{{ sid }} .ms-hero{text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+#ms-{{ sid }} .ms-badge{display:inline-block;padding:6px 14px;border-radius:999px;border:1.5px solid var(--ms-ink);font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;background:var(--ms-yellow)}
+#ms-{{ sid }} .ms-badge.is-active{background:var(--ms-green);color:#FDF4E3}
+#ms-{{ sid }} .ms-badge.is-ending{background:#FDE9C8}
+#ms-{{ sid }} .ms-badge.is-ended{background:#E8E4DA;color:var(--ms-muted)}
+#ms-{{ sid }} .ms-h{margin:0;font-family:var(--font-heading-family,inherit);font-weight:800;font-size:clamp(24px,4vw,36px);line-height:1.1;text-transform:uppercase}
+#ms-{{ sid }} .ms-p{margin:0;font-size:15px;line-height:1.55;color:var(--ms-muted);max-width:560px}
+#ms-{{ sid }} .ms-h2{margin:0 0 14px;font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--ms-muted)}
+#ms-{{ sid }} .ms-rows{display:flex;flex-direction:column;gap:9px;font-size:14.5px}
+#ms-{{ sid }} .ms-row{display:flex;justify-content:space-between;gap:16px;align-items:baseline}
+#ms-{{ sid }} .ms-row span{color:var(--ms-muted)}
+#ms-{{ sid }} .ms-row strong{text-align:right;overflow-wrap:anywhere}
+#ms-{{ sid }} .ms-row.is-total{border-top:1.5px dashed var(--ms-line);padding-top:12px;margin-top:4px;font-size:17px}
+#ms-{{ sid }} .ms-items{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+#ms-{{ sid }} .ms-item{display:flex;justify-content:space-between;gap:12px;background:var(--ms-bg);border:1px solid var(--ms-line);border-radius:12px;padding:10px 12px;font-size:14px}
+#ms-{{ sid }} .ms-msg{border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.45;background:#E3F0E6;color:#1F3D29}
+#ms-{{ sid }} .ms-msg.is-error{background:#FDE3DE;color:#7A1A0E}
+#ms-{{ sid }} .ms-btns{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+#ms-{{ sid }} .ms-btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:12px 24px;border-radius:999px;border:1.5px solid var(--ms-ink);font:inherit;font-weight:800;font-size:15px;text-decoration:none;color:var(--ms-ink);background:var(--ms-card);box-shadow:3px 3px 0 var(--ms-ink);cursor:pointer}
+#ms-{{ sid }} .ms-btn.is-primary{background:var(--ms-orange);color:#fff}
+#ms-{{ sid }} .ms-btn.is-danger{background:var(--ms-red);color:#fff}
+#ms-{{ sid }} .ms-btn[disabled]{opacity:.6;cursor:wait}
+#ms-{{ sid }} .ms-cancel{display:flex;flex-direction:column;gap:14px}
+#ms-{{ sid }} .ms-label{font-size:14px;font-weight:700}
+#ms-{{ sid }} .ms-reasons{display:flex;flex-direction:column;gap:8px}
+#ms-{{ sid }} .ms-reasons label{display:flex;gap:10px;align-items:center;font-size:14.5px;cursor:pointer}
+#ms-{{ sid }} textarea{width:100%;min-height:80px;border:1.5px solid var(--ms-line);border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;background:#fff;color:var(--ms-ink)}
+#ms-{{ sid }} .ms-note{font-size:12.5px;color:var(--ms-muted);text-align:center;margin:0}
+@media (max-width:599px){
+  #ms-{{ sid }}{padding:24px 12px 40px}
+  #ms-{{ sid }} .ms-card{padding:20px 16px;border-radius:18px;box-shadow:4px 4px 0 var(--ms-ink)}
+  #ms-{{ sid }} .ms-rows{font-size:13.5px}
+  #ms-{{ sid }} .ms-btn{width:100%}
+}
+</style>
+
+<section id="ms-{{ sid }}" data-api="{{ section.settings.api_url | strip | escape }}" data-cur="{{ section.settings.currency_symbol | escape }}" data-shop="{{ section.settings.shop_url | default: '/' | escape }}">
+  <div class="ms-wrap">
+    <div class="ms-card ms-hero" aria-live="polite">
+      <span class="ms-badge" data-f="badge" hidden></span>
+      <h1 class="ms-h" data-f="title">Your subscription</h1>
+      <p class="ms-p" data-f="text">Loading your subscription…</p>
+      <div class="ms-msg" data-f="msg" hidden></div>
+    </div>
+
+    <div class="ms-card" data-f="plan-card" hidden>
+      <h2 class="ms-h2">Your box</h2>
+      <div class="ms-items" data-f="items"></div>
+      <div class="ms-rows">
+        <div class="ms-row"><span>Plan</span><strong data-f="plan"></strong></div>
+        <div class="ms-row is-total"><span>Charged every month</span><strong data-f="monthly"></strong></div>
+        <div class="ms-row"><span>Deliveries paid</span><strong data-f="charges"></strong></div>
+        <div class="ms-row" data-f="next-row"><span>Next charge</span><strong data-f="next"></strong></div>
+        <div class="ms-row" data-f="ends-row" hidden><span>Ends on</span><strong data-f="ends"></strong></div>
+        <div class="ms-row"><span>Subscription ID</span><strong data-f="sub-id"></strong></div>
+      </div>
+    </div>
+
+    <div class="ms-card" data-f="orders-card" hidden>
+      <h2 class="ms-h2">Orders</h2>
+      <div class="ms-items" data-f="orders"></div>
+    </div>
+
+    <div class="ms-card ms-cancel" data-f="cancel-card" hidden>
+      <h2 class="ms-h2" style="margin:0">Cancel subscription</h2>
+      <p class="ms-p" data-f="cancel-notice"></p>
+      <div class="ms-btns" data-f="cancel-start-wrap"><button type="button" class="ms-btn" data-f="cancel-start">Cancel my subscription</button></div>
+      <form data-f="cancel-form" hidden>
+        <div class="ms-cancel">
+          <span class="ms-label">Could you tell us why? (optional)</span>
+          <div class="ms-reasons">
+            <label><input type="radio" name="reason" value="Too expensive"> Too expensive</label>
+            <label><input type="radio" name="reason" value="I have too much product"> I have too much product</label>
+            <label><input type="radio" name="reason" value="Not happy with the products"> Not happy with the products</label>
+            <label><input type="radio" name="reason" value="Other"> Other</label>
+          </div>
+          <textarea name="detail" maxlength="400" placeholder="Anything else you'd like to tell us"></textarea>
+          <div class="ms-btns">
+            <button type="submit" class="ms-btn is-danger" data-f="cancel-confirm">Yes, cancel my subscription</button>
+            <button type="button" class="ms-btn" data-f="cancel-back">Keep my subscription</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <div class="ms-btns"><a class="ms-btn is-primary" data-f="shop" href="/">Continue shopping</a></div>
+    {%- if section.settings.help_text != blank -%}<p class="ms-note">{{ section.settings.help_text | escape }}</p>{%- endif -%}
+  </div>
+
+  <script>
+  (function(){
+    var R=document.getElementById('ms-{{ sid }}');if(!R||R.__ms)return;R.__ms=1;
+    var API=(R.dataset.api||'').replace(/\/+$/,''),CUR=R.dataset.cur||'₹';
+    var $=function(f){return R.querySelector('[data-f="'+f+'"]')};
+    var set=function(f,t){var n=$(f);if(n)n.textContent=t==null?'':String(t)};
+    var show=function(f,on){var n=$(f);if(n)n.hidden=!on};
+    var qs=new URLSearchParams(location.search),SUB=(qs.get('subscription_id')||'').trim(),TOKEN=(qs.get('token')||'').trim();
+    var money=function(p){return p==null?'—':CUR+(p/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})};
+    var day=function(iso){if(!iso)return'—';try{return new Date(iso).toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric'})}catch(e){return iso}};
+    $('shop').href=R.dataset.shop||'/';
+
+    function msg(text,isError){var m=$('msg');m.textContent=text||'';m.classList.toggle('is-error',!!isError);m.hidden=!text}
+    function badge(text,kind){var b=$('badge');b.textContent=text;b.className='ms-badge'+(kind?' is-'+kind:'');b.hidden=!text}
+
+    function render(d){
+      var s=d.subscription||{},items=d.items||[],c=d.cancellation||{};
+      var name=d.customer&&d.customer.firstName?d.customer.firstName:'';
+      var texts={
+        active:['active','Your subscription is active','We\'ll charge '+money(s.monthlyAmountPaise)+' each month and send your box.'],
+        cancel_scheduled:['ending','Cancellation confirmed','Your subscription ends on '+day(c.effectiveAt||s.nextChargeAt)+'. The box you already paid for is still delivered, and you won\'t be charged again.'],
+        ended:['ended','Subscription ended','This subscription is no longer active. You won\'t be charged again.'],
+        awaiting_payment:['','Payment not completed','This subscription hasn\'t been paid yet.'],
+        other:['',s.statusLabel||'Your subscription','']
+      },t=texts[d.state]||texts.other;
+      badge(d.state==='cancel_scheduled'?'Ends after this month':(s.statusLabel||''),t[0]);
+      set('title',(name&&d.state==='active'?'Hi '+name+', ':'')+t[1]);set('text',t[2]);
+
+      var box=$('items');box.innerHTML='';
+      items.forEach(function(it){var row=document.createElement('div');row.className='ms-item';var a=document.createElement('span');a.textContent=it.title+' × '+it.quantity;var b=document.createElement('strong');b.textContent=money(it.lineTotalPaise);row.appendChild(a);row.appendChild(b);box.appendChild(row)});
+      set('plan',s.planMonths?s.planMonths+' months · '+s.discountPercent+'% off':'Monthly subscription');
+      set('monthly',money(s.monthlyAmountPaise));
+      set('charges',s.chargesTotal?s.chargesPaid+' of '+s.chargesTotal:String(s.chargesPaid||0));
+      set('next',day(s.nextChargeAt));show('next-row',!!s.nextChargeAt);
+      set('ends',day(c.effectiveAt));show('ends-row',d.state==='cancel_scheduled'&&!!c.effectiveAt);
+      set('sub-id',s.id);show('plan-card',true);
+
+      var ob=$('orders'),orders=(d.orders||[]).slice().reverse();ob.innerHTML='';
+      orders.forEach(function(o){var row=document.createElement('div');row.className='ms-item';var a=document.createElement('span');a.textContent=(o.name||'Order being prepared')+' · '+day(o.paidAt);var b=document.createElement('strong');b.textContent=money(o.amountPaise);row.appendChild(a);row.appendChild(b);ob.appendChild(row)});
+      show('orders-card',orders.length>0);
+
+      show('cancel-card',!!d.canCancel);
+      if(d.canCancel){set('cancel-notice',d.cancelNotice||'');show('cancel-form',false);show('cancel-start-wrap',true)}
+    }
+
+    function api(path,opts){
+      return fetch(API+path,opts).then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok){j.status=r.status;throw j}return j})});
+    }
+    function load(){
+      return api('/api/subscriptions/manage?'+new URLSearchParams({subscription_id:SUB,token:TOKEN}).toString(),{headers:{Accept:'application/json'}});
+    }
+
+    $('cancel-start').addEventListener('click',function(){show('cancel-start-wrap',false);show('cancel-form',true)});
+    $('cancel-back').addEventListener('click',function(){show('cancel-form',false);show('cancel-start-wrap',true)});
+    $('cancel-form').addEventListener('submit',function(e){
+      e.preventDefault();
+      var f=e.target,picked=f.querySelector('input[name="reason"]:checked'),detail=f.detail.value.trim();
+      var reason=[picked?picked.value:'',detail].filter(Boolean).join(': ');
+      var btn=$('cancel-confirm');btn.disabled=true;btn.textContent='Cancelling…';msg('');
+      api('/api/subscriptions/cancel',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({subscription_id:SUB,token:TOKEN,reason:reason})})
+        .then(function(d){render(d);msg(d.message||'Your subscription is cancelled.');window.scrollTo({top:R.offsetTop,behavior:'smooth'})})
+        .catch(function(err){msg((err&&err.error)||'Something went wrong. Please try again.',true)})
+        .then(function(){btn.disabled=false;btn.textContent='Yes, cancel my subscription'});
+    });
+
+    if(!API){set('title','Setup needed');set('text','The subscription app URL is missing in the theme editor.');return}
+    if(!SUB||!TOKEN){set('title','Nothing to show here');set('text','Open this page from the link in your subscription email.');return}
+    load().then(render).catch(function(err){
+      set('title',err&&err.status===403?'Link not valid':'Couldn\'t load your subscription');
+      set('text',err&&err.status===403?'Please open this page from the link in your subscription email.':'Please try again in a moment.');
+    });
+  })();
+  </script>
+</section>
+
+{% schema %}
+{
+  "name": "Manage subscription",
+  "tag": "div",
+  "class": "section-manage-subscription",
+  "settings": [
+    { "type": "text", "id": "api_url", "label": "Subscription app URL", "default": "https://eager-azure-newt-05.hostingersite.com", "info": "The app must allow this store's domain (STORE_URL in its .env)." },
+    { "type": "url", "id": "shop_url", "label": "\"Continue shopping\" link" },
+    { "type": "text", "id": "currency_symbol", "label": "Currency symbol", "default": "₹" },
+    { "type": "text", "id": "help_text", "label": "Help note", "default": "Questions about your subscription? Reply to your confirmation email and we'll help." },
+    { "type": "header", "content": "Colours" },
+    { "type": "color", "id": "bg", "label": "Background", "default": "#FDF4E3" },
+    { "type": "color", "id": "card_bg", "label": "Card background", "default": "#FFF5DC" },
+    { "type": "color", "id": "ink", "label": "Text and outlines", "default": "#15130F" },
+    { "type": "color", "id": "green", "label": "Green (active)", "default": "#355E43" },
+    { "type": "color", "id": "yellow", "label": "Yellow accent", "default": "#F4BA3D" },
+    { "type": "color", "id": "orange", "label": "Button", "default": "#E85B2E" }
+  ],
+  "presets": [{ "name": "Manage subscription" }]
+}
+{% endschema %}

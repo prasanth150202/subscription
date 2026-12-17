@@ -10,6 +10,7 @@ use App\Http\Response;
 use App\Logger;
 use App\Repo;
 use App\Services\Email;
+use App\Services\ManageLink;
 use App\Services\Orders;
 use App\Services\Razorpay;
 
@@ -83,7 +84,7 @@ final class Webhooks
         switch ($eventName) {
             case 'subscription.activated':
                 if ($statusChanged) {
-                    Email::sendSubscriptionStarted($sub['email'], $sub['name']);
+                    Email::sendSubscriptionStarted($sub['email'], $sub['name'], ManageLink::url($sub['razorpaySubscriptionId']));
                 }
                 break;
 

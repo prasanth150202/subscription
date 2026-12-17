@@ -36,8 +36,16 @@ final class BasketSubscriptions
             $title = $variant['title'] === 'Default Title'
                 ? $variant['productTitle']
                 : $variant['productTitle'] . ' – ' . $variant['title'];
-            if (!$variant['availableForSale']) {
+            if (!$variant['availableForSale'] || $variant['stock'] === 0) {
                 throw new BasketError("$title is sold out. Remove it from your basket and try again.");
+            }
+            // The first order is created right after payment, so the basket must fit today's stock.
+            if ($variant['stock'] !== null && $quantity > $variant['stock']) {
+                throw new BasketError(
+                    "Only {$variant['stock']} left of $title. Lower the quantity to {$variant['stock']} or less and try again.",
+                    400,
+                    ['stock' => ['shopifyVariantId' => $gid, 'available' => $variant['stock']]]
+                );
             }
             $unit = (int) round((float) $variant['price'] * 100);
             $basketTotal += $unit * $quantity;

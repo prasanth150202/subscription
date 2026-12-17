@@ -53,6 +53,8 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | POST | `/api/subscriptions` | Storefront starts a subscription |
 | POST | `/api/subscriptions/callback` | Razorpay Checkout redirect; sends the customer to `CHECKOUT_RESULT_URL` |
 | GET | `/api/subscriptions/status` | Result page details (needs the link's token): state, plan, products, payment, order |
+| GET | `/api/subscriptions/manage` | Manage page details (needs the manage link's token) |
+| POST | `/api/subscriptions/cancel` | Customer cancels from the manage page |
 | POST | `/api/create-order`, `/api/verify-payment` | One-time payments (demo page: `/checkout.html`) |
 | POST | `/webhooks/razorpay` | Razorpay webhooks |
 | GET | `/admin` | Admin (HTTP Basic auth, password `ADMIN_PASSWORD`): subscriptions by status, search |
@@ -96,7 +98,16 @@ Customers land on `CHECKOUT_RESULT_URL` (default `STORE_URL/pages/subscriptionch
 | Window closed | storefront, `result.cancelledUrl` from `POST /api/subscriptions` | `?status=cancelled&subscription_id=…&token=…` |
 | Window timed out (`CHECKOUT_TIMEOUT_SECONDS`) | storefront, `result.timeoutUrl` | `?status=timeout&subscription_id=…&token=…` |
 
-The link holds no personal data. The page calls `GET /api/subscriptions/status?subscription_id=…&payment_id=…&token=…`, which returns `state` (`confirmed`, `processing`, `awaiting_payment`, `payment_problem`, `paused`, `ended`), the plan, products, payment (amount, method such as "UPI · s•••@okhdfc" or "Visa card •••• 1111", date), the Shopify order number once the webhook has created it, and for unpaid subscriptions `paymentLink` to finish paying the same subscription. The page polls while `state` is `processing`.
+The link holds no personal data. The page calls `GET /api/subscriptions/status?subscription_id=…&payment_id=…&token=…`, which returns `state` (`confirmed`, `processing`, `awaiting_payment`, `payment_problem`, `paused`, `ended`), the plan, products, payment (amount, method such as "UPI · s•••@okhdfc" or "Visa card •••• 1111", date), the Shopify order number once the webhook has created it, and for unpaid subscriptions `paymentLink` to finish paying the same subscription. The page polls while `state` is `processing`. Once paid, the response also has `manageUrl`.
+
+### Customer cancellation: the manage page
+
+Every "subscription active" and "payment received" email, and the result page, links to `MANAGE_SUBSCRIPTION_URL` (default `STORE_URL/pages/manage-subscription`) with `?subscription_id=…&token=…`. The token only opens that subscription and doesn't expire. Theme files: section `manage-subscription.liquid` and template `page.manage-subscription.json`.
+
+- `GET /api/subscriptions/manage?subscription_id=…&token=…` returns `state` (`active`, `cancel_scheduled`, `ended`, `awaiting_payment`, `other`), the plan, products, orders, `cancellation` {requested, requestedAt, effectiveAt, by}, `canCancel`, `cancelMode` (`cycle_end` or `now`) and `cancelNotice` (the sentence to show before cancelling).
+- `POST /api/subscriptions/cancel` with `{"subscription_id", "token", "reason"}` returns `result` (`scheduled`, `cancelled`, `already_scheduled`, `already_ended`), `message` and the same details as above. Limited to 10 requests per 15 minutes per IP.
+
+Policy: an **active** subscription is cancelled **at the end of the current cycle**, so the month already paid for is delivered and nothing more is charged. Razorpay keeps it `active` until then (the manage page and admin show "Ends after this month"), and the `subscription.cancelled` webhook marks it cancelled when the cycle ends. A subscription that isn't active (unpaid, paused, failed payments) is cancelled straight away. The customer gets a confirmation email and the admin gets an alert with the reason. The admin "Cancel at cycle end" button records the same fields (`cancelledBy = admin`).
 
 ## Layout
 

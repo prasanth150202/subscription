@@ -14,6 +14,8 @@ use App\Logger;
 use App\Repo;
 use App\Services\BasketError;
 use App\Services\BasketSubscriptions;
+use App\Services\Cancellation;
+use App\Services\ManageLink;
 use App\Services\Razorpay;
 use App\Services\RazorpayError;
 use App\Services\Shopify;
@@ -201,7 +203,7 @@ final class Admin
         if ($status === 'paused') {
             $actions .= self::action("$base/resume", 'Resume', 'Resume charging this subscription?');
         }
-        if (in_array($status, ['active', 'authenticated'], true)) {
+        if (in_array($status, ['active', 'authenticated'], true) && !$s['cancelRequestedAt']) {
             $actions .= self::action("$base/cancel", 'Cancel at cycle end', 'Cancel after the current month? The customer is not charged again after that.', null, ['when' => 'cycle_end']);
         }
         if (!$final) {
@@ -259,6 +261,13 @@ final class Admin
             'Created' => self::formatDate($s['createdAt']),
             'Updated' => self::formatDate($s['updatedAt']),
         ];
+        if ($s['cancelRequestedAt']) {
+            $facts['Cancellation'] = 'Requested by ' . self::e((string) ($s['cancelledBy'] ?? 'unknown')) . ' on ' . self::formatDate($s['cancelRequestedAt'])
+                . ($s['cancelEffectiveAt'] ? ', ends ' . self::formatDate($s['cancelEffectiveAt']) : '')
+                . ($s['cancelReason'] ? '<br><span class="muted">Reason: ' . self::e($s['cancelReason']) . '</span>' : '');
+        }
+        $facts['Customer manage link'] = '<a href="' . self::e(ManageLink::url($s['razorpaySubscriptionId'])) . '" target="_blank" rel="noopener">Open</a>'
+            . ' <span class="muted">(the link in the customer\'s emails; anyone with it can cancel)</span>';
         if ($rz && $status === 'created' && !empty($rz['short_url'])) {
             $facts['Payment link'] = '<a href="' . self::e($rz['short_url']) . '" target="_blank" rel="noopener">' . self::e($rz['short_url']) . '</a>'
                 . '<br><span class="muted">Send this to the customer to pay and start the subscription.</span>';
@@ -300,6 +309,26 @@ final class Admin
     public static function cancel(Request $request, string $id): void
     {
         $atCycleEnd = (($request->body() ?? [])['when'] ?? null) === 'cycle_end';
+        if ($atCycleEnd) {
+            $s = Repo::subscriptionById((int) $id);
+            if (!$s) {
+                Response::redirect('/admin?err=' . rawurlencode('Subscription not found.'));
+                return;
+            }
+            try {
+                $outcome = Cancellation::request($s, 'admin');
+            } catch (RazorpayError $error) {
+                self::back($s['id'], null, 'Razorpay: ' . $error->getMessage());
+                return;
+            }
+            self::back($s['id'], [
+                'scheduled' => 'Will be cancelled at the end of the current cycle.',
+                'cancelled' => 'It was not active, so it was cancelled now.',
+                'already_scheduled' => 'Already set to cancel at the end of the cycle.',
+                'already_ended' => 'This subscription had already ended.',
+            ][$outcome['result']]);
+            return;
+        }
         self::razorpayAction($id, static fn (array $s) => Razorpay::cancelSubscription($s['razorpaySubscriptionId'], $atCycleEnd),
             $atCycleEnd ? 'Will be cancelled at the end of the current cycle.' : 'Cancelled.');
     }

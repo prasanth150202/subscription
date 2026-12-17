@@ -9,6 +9,7 @@ use App\Http\Response;
 use App\Logger;
 use App\Repo;
 use App\Services\CheckoutResult;
+use App\Services\ManageLink;
 use App\Services\Razorpay;
 use App\Services\RazorpayError;
 
@@ -28,7 +29,7 @@ use App\Services\RazorpayError;
  */
 final class SubscriptionStatus
 {
-    private const LABELS = [
+    public const LABELS = [
         'created' => 'Waiting for payment',
         'authenticated' => 'Authorised',
         'active' => 'Active',
@@ -142,6 +143,8 @@ final class SubscriptionStatus
             'payment' => $paymentOut,
             'order' => $payment && $payment['shopifyOrderName'] ? ['name' => $payment['shopifyOrderName']] : null,
             'paymentLink' => $paymentLink,
+            // The customer's Manage subscription page (view or cancel), once it has been paid.
+            'manageUrl' => in_array($state, ['confirmed', 'processing', 'payment_problem', 'paused'], true) ? ManageLink::url($s['razorpaySubscriptionId']) : null,
             'checkedAt' => gmdate('Y-m-d\TH:i:s\Z'),
         ]);
     }

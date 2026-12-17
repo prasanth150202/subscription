@@ -47,8 +47,8 @@ final class Shopify
      * Fetches several variants in one call. Unknown ids are left out of the result.
      *
      * @param list<string> $variantIds numeric ids or gids
-     * @return array<string, array{id: string, title: string, productTitle: string, price: string, availableForSale: bool}>
-     *         keyed by variant gid
+     * @return array<string, array{id: string, title: string, productTitle: string, price: string, availableForSale: bool, stock: ?int}>
+     *         keyed by variant gid; stock is null when it doesn't limit sales
      */
     public static function getVariants(array $variantIds): array
     {
@@ -57,7 +57,9 @@ final class Shopify
         }
         $data = self::graphql(
             'query Variants($ids: [ID!]!) {
-              nodes(ids: $ids) { ... on ProductVariant { id title price availableForSale product { title } } }
+              nodes(ids: $ids) { ... on ProductVariant {
+                id title price availableForSale inventoryQuantity inventoryPolicy inventoryItem { tracked } product { title }
+              } }
             }',
             ['ids' => array_values(array_unique(array_map(self::toVariantGid(...), $variantIds)))]
         );
@@ -67,12 +69,15 @@ final class Shopify
             if (!is_array($v) || !isset($v['id'], $v['product'])) {
                 continue;
             }
+            // Only a limit when Shopify tracks stock and stops selling at zero.
+            $limited = ($v['inventoryItem']['tracked'] ?? false) && ($v['inventoryPolicy'] ?? '') === 'DENY';
             $variants[$v['id']] = [
                 'id' => $v['id'],
                 'title' => $v['title'],
                 'productTitle' => $v['product']['title'],
                 'price' => (string) $v['price'],
                 'availableForSale' => (bool) $v['availableForSale'],
+                'stock' => $limited ? max(0, (int) ($v['inventoryQuantity'] ?? 0)) : null,
             ];
         }
         return $variants;
@@ -145,7 +150,7 @@ final class Shopify
      *
      * @param array{customerId: string, email: string, name: string, phone: string, variantId?: string,
      *              lineItems?: list<array{variantId: string, quantity: int, unitPricePaise?: int|null}>,
-     *              discountPaise?: int, discountCode?: string, noteExtra?: string,
+     *              discountPaise?: int, discountCode?: string, noteExtra?: string, inventoryBehaviour?: string,
      *              shippingAddress: array, amountPaise: int, razorpayPaymentId: string, razorpaySubscriptionId: string} $input
      * @return array{id: string, name: string}
      */
@@ -199,7 +204,10 @@ final class Shopify
                 userErrors { field message }
               }
             }',
-            ['order' => $order, 'options' => ['inventoryBehaviour' => 'DECREMENT_OBEYING_POLICY', 'sendReceipt' => false]]
+            ['order' => $order, 'options' => [
+                'inventoryBehaviour' => $input['inventoryBehaviour'] ?? 'DECREMENT_OBEYING_POLICY',
+                'sendReceipt' => false,
+            ]]
         );
 
         self::assertNoUserErrors('orderCreate', $data['orderCreate']['userErrors'] ?? []);

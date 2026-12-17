@@ -110,6 +110,7 @@
     function hero(kind,icon,title,text){var h=$('hero');h.classList.remove('is-success','is-failed');if(kind)h.classList.add('is-'+kind);set('icon',icon);set('title',title);set('text',text)}
     function buttons(list){var b=$('btns');b.innerHTML='';list.forEach(function(x){var a=document.createElement('a');a.className='sc-btn'+(x.primary?' is-primary':'');a.href=x.href;a.textContent=x.label;if(x.ext){a.rel='noopener'}b.appendChild(a)})}
     function errorBox(lines){var e=$('error');e.innerHTML='';if(!lines.length){e.hidden=true;return}lines.forEach(function(l,i){var d=document.createElement('div');if(l.code){var c=document.createElement('code');c.textContent=l.text;d.appendChild(c)}else{d.textContent=l.text}e.appendChild(d)});e.hidden=false}
+    function doneButtons(d){var l=[{label:'Continue shopping',href:'/',primary:true}];if(d&&d.manageUrl)l.push({label:'Manage subscription',href:d.manageUrl});buttons(l)}
     function retryButtons(d){var list=[];if(d&&d.paymentLink)list.push({label:'Complete payment',href:d.paymentLink,primary:true,ext:true});list.push({label:d&&d.paymentLink?'Change my basket':'Try again',href:RETRY,primary:!(d&&d.paymentLink)});buttons(list)}
 
     // Fill the detail cards from the status API.
@@ -149,13 +150,13 @@
         if(d.state==='confirmed'){
           show('progress',false);
           hero('success','✓','Order confirmed'+name+'!','Your first box is on its way. You\'ll get an email confirmation, and we\'ll charge '+money(d.subscription.monthlyAmountPaise)+' automatically each month.');
-          buttons([{label:'Continue shopping',href:'/',primary:true}]);return;
+          doneButtons(d);return;
         }
         if(d.state==='processing'&&++polls<POLL_MAX){setTimeout(success,POLL_MS);return}
         if(d.state==='processing'){
           show('progress',false);
           hero('success','✓','Payment received'+name,'Your order is taking a little longer to confirm. It will appear in your email shortly; no need to pay again.');
-          buttons([{label:'Continue shopping',href:'/',primary:true}]);return;
+          doneButtons(d);return;
         }
         // The app sees something else (e.g. a failed first charge): show that instead.
         show('progress',false);other(d);
@@ -204,7 +205,7 @@
         awaiting_payment:['…','Payment not completed','We haven\'t received the payment for this subscription yet.']
       },m=map[d.state]||map.awaiting_payment;
       hero(d.state==='payment_problem'?'failed':'',m[0],m[1],m[2]);
-      details(d);retryButtons(d);
+      details(d);if(d.manageUrl)doneButtons(d);else retryButtons(d);
     }
 
     if(!API){hero('failed','!','Setup needed','The subscription app URL is missing in the theme editor.');return}

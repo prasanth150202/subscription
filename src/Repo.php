@@ -10,7 +10,8 @@ final class Repo
     /** Razorpay statuses after which a subscription never charges again. */
     public const FINAL_STATUSES = ['cancelled', 'completed', 'expired'];
 
-    private const SUBSCRIPTION_COLUMNS = ['razorpayCustomerId', 'shopifyCustomerId', 'status', 'nextChargeAt'];
+    private const SUBSCRIPTION_COLUMNS = ['razorpayCustomerId', 'shopifyCustomerId', 'status', 'nextChargeAt',
+        'cancelRequestedAt', 'cancelEffectiveAt', 'cancelledBy', 'cancelReason'];
 
     public static function subscriptionById(int $id): ?array
     {
@@ -289,8 +290,8 @@ final class Repo
             $row[$column] = isset($row[$column]) ? (int) $row[$column] : null;
         }
         $row['shippingAddress'] = json_decode((string) $row['shippingAddress'], true);
-        foreach (['nextChargeAt', 'createdAt', 'updatedAt'] as $column) {
-            $row[$column] = Db::iso($row[$column]);
+        foreach (['nextChargeAt', 'createdAt', 'updatedAt', 'cancelRequestedAt', 'cancelEffectiveAt'] as $column) {
+            $row[$column] = Db::iso($row[$column] ?? null);
         }
         return $row;
     }

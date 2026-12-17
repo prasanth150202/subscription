@@ -104,6 +104,10 @@ final class Request
             } elseif ($this->isContentType('application/x-www-form-urlencoded')) {
                 parse_str($this->rawBody(), $data);
                 $this->parsedBody = ['value' => $data];
+            } elseif ($this->isContentType('multipart/form-data')) {
+                // PHP has already parsed it (php://input is empty for multipart). Razorpay Checkout's
+                // redirect can post this way.
+                $this->parsedBody = ['value' => $_POST];
             } else {
                 $this->parsedBody = ['value' => null];
             }

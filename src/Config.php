@@ -159,6 +159,12 @@ final class Config
             $errors[] = 'CHECKOUT_RESULT_URL: must be a full URL, e.g. https://your-store.com/pages/subscriptioncheckout';
         }
         $v['CHECKOUT_RESULT_URL'] = rtrim($resultUrl ?? $v['STORE_URL'] . '/pages/subscriptioncheckout', '/');
+        // The customer's "Manage subscription" page (linked from emails and the result page).
+        $manageUrl = $raw('MANAGE_SUBSCRIPTION_URL');
+        if ($manageUrl !== null && !$isUrl($manageUrl)) {
+            $errors[] = 'MANAGE_SUBSCRIPTION_URL: must be a full URL, e.g. https://your-store.com/pages/manage-subscription';
+        }
+        $v['MANAGE_SUBSCRIPTION_URL'] = rtrim($manageUrl ?? $v['STORE_URL'] . '/pages/manage-subscription', '/');
         // Razorpay Checkout closes itself after this many seconds (0 = never).
         $v['CHECKOUT_TIMEOUT_SECONDS'] = $integer('CHECKOUT_TIMEOUT_SECONDS', 900, 0, 86400);
 

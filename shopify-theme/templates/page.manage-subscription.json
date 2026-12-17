@@ -1,0 +1,9 @@
+{
+  "sections": {
+    "main": {
+      "type": "manage-subscription",
+      "settings": {}
+    }
+  },
+  "order": ["main"]
+}
