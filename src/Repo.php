@@ -283,12 +283,46 @@ final class Repo
     /** Records a payment unless it is already there. Returns true when a row was inserted. */
     public static function insertPaymentIfNew(int $subscriptionId, string $razorpayPaymentId, int $amountPaise, string $status, ?string $paidAt): bool
     {
-        $statement = Db::run(
+        // A payment saved as "authorized" (at checkout) moves to "captured" when Razorpay captures it.
+        $row = Db::one(
             'INSERT INTO "payment" ("subscriptionId", "razorpayPaymentId", "amountPaise", "status", "paidAt")
-             VALUES (?, ?, ?, ?, ?) ON CONFLICT ("razorpayPaymentId") DO NOTHING',
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT ("razorpayPaymentId") DO UPDATE SET "status" = EXCLUDED."status"
+               WHERE "payment"."status" = \'authorized\' AND EXCLUDED."status" = \'captured\'
+             RETURNING (xmax = 0) AS "inserted"',
             [$subscriptionId, $razorpayPaymentId, $amountPaise, $status, $paidAt]
         );
-        return $statement->rowCount() > 0;
+        return $row !== null && in_array($row['inserted'], [true, 't', 1, '1'], true);
+    }
+
+    /**
+     * A subscription with its items and payments in ONE round trip (the result page polls this, and
+     * every query to the hosted database costs a network round trip).
+     *
+     * @return array{0: array, 1: list<array>, 2: list<array>}|null [subscription, items, payments]
+     */
+    public static function subscriptionWithDetails(string $razorpaySubscriptionId): ?array
+    {
+        $row = Db::one(
+            'SELECT s.*,
+               COALESCE((SELECT json_agg(json_build_object(
+                   \'shopifyVariantId\', i."shopifyVariantId", \'title\', i."title", \'quantity\', i."quantity", \'unitPricePaise\', i."unitPricePaise"
+                 ) ORDER BY i."id") FROM "subscription_item" i WHERE i."subscriptionId" = s."id"), \'[]\') AS "_items",
+               COALESCE((SELECT json_agg(row_to_json(p) ORDER BY p."paidAt" NULLS LAST, p."id")
+                 FROM "payment" p WHERE p."subscriptionId" = s."id"), \'[]\') AS "_payments"
+             FROM "subscription" s WHERE s."razorpaySubscriptionId" = ?',
+            [$razorpaySubscriptionId]
+        );
+        if ($row === null) {
+            return null;
+        }
+        $items = array_map(static fn (array $i): array => [
+            'shopifyVariantId' => (string) $i['shopifyVariantId'], 'title' => (string) $i['title'],
+            'quantity' => (int) $i['quantity'], 'unitPricePaise' => (int) $i['unitPricePaise'],
+        ], json_decode((string) $row['_items'], true) ?: []);
+        $payments = array_map(self::payment(...), json_decode((string) $row['_payments'], true) ?: []);
+        unset($row['_items'], $row['_payments']);
+        return [self::subscription($row), $items, $payments];
     }
 
     /** The payment whose Shopify order is "#1031". */

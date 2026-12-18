@@ -104,9 +104,9 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <h2 id="pay">3. Paying, and the result page</h2>
 <ol class="flow">
   <li><b>Customer pays in Razorpay Checkout</b><span>By card, UPI AutoPay (GPay, PhonePe and so on) or netbanking mandate. This first payment is month 1.</span></li>
-  <li><b>Razorpay posts to <code>/api/subscriptions/callback</code></b><span>The server checks the signature.</span></li>
+  <li><b>Razorpay posts to <code>/api/subscriptions/callback</code></b><span>The server checks the signature. If it's missing or wrong (or Razorpay sent error fields), the server asks Razorpay directly: a captured or authorized payment that belongs to this subscription (checked through its invoice) still counts as success. A payment from another subscription never does. The page only shows "failed" when Razorpay confirms it, or when there's no payment ID, and every failure is logged with its reason.</span></li>
   <li><b>Server creates the Shopify order before redirecting</b><span>The customer stays on Razorpay's "processing" screen, usually 3–8 seconds and at most 20. The server confirms the payment, records it and creates the order.</span></li>
-  <li><b>Customer lands on the result page</b><span>The order number is already there. The page loads details from <code>/api/subscriptions/status</code> and shows a loader while the state is <code>processing</code>.</span></li>
+  <li><b>Customer lands on the result page</b><span>The order number is already there. The page polls <code>/api/subscriptions/status</code> (every 2 s for up to 90 s) and shows a loader while the state is <code>processing</code>. The payment is saved the moment the callback arrives, so the page never says "awaiting payment" for a paid subscription. The status call answers in about 0.2 s (reused database connection, one query, cached payment method) and is never cached by the browser. Its token belongs to the subscription, so it still works when <code>payment_id</code> is missing or from a retry.</span></li>
 </ol>
 
 <div class="tw"><table>
@@ -134,7 +134,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <div class="tw"><table>
 <thead><tr><th>Situation</th><th>What happens</th></tr></thead>
 <tbody>
-<tr><td>Webhook and callback arrive together</td><td>A per-payment lock means only one creates the order, so there are never duplicates</td></tr>
+<tr><td>Callback, <code>payment.captured</code> and <code>subscription.charged</code> all arrive</td><td>Whichever comes first creates the order. A per-payment lock and the unique payment ID make the others skip without error, so there are never duplicates. A payment saved as "authorized" gets its order once it is captured.</td></tr>
 <tr><td>Stock ran out ("Unable to reserve inventory")</td><td>The order is retried ignoring the stock rule, and the admin gets "Order #… created beyond stock". A paid customer always gets an order.</td></tr>
 <tr><td>Shopify or webhook failed</td><td>The <b>daily check</b> (<code>php bin/daily-check.php</code>, or the button in the admin) syncs statuses, finds missed payments and creates missing orders</td></tr>
 <tr><td>Old webhook arrives late</td><td>A cancelled, completed or expired subscription is never set back to active</td></tr>
@@ -263,6 +263,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <thead><tr><th>Symptom</th><th>Cause</th><th>Fix or what to do</th></tr></thead>
 <tbody>
 <tr><td>Result page says "Payment failed / SIGNATURE_MISMATCH" but money was taken</td><td>Razorpay posted the callback as multipart form data</td><td>Fixed: both formats are read. Open the success link from the admin if needed.</td></tr>
+<tr><td>Status page slow (about 2 s)</td><td>The database is in Ireland (eu-west-1), and every new connection took about 1.3 s</td><td>Fixed: connections are reused, and the status page uses one query. Set <code>DB_PERSISTENT=false</code> in <code>.env</code> to turn reuse off.</td></tr>
 <tr><td>Result page opens before the order exists</td><td>The order used to be created only by the webhook, after the redirect</td><td>Fixed: the callback creates it first, and the page shows a loader while it's "processing"</td></tr>
 <tr><td>Paid but no Shopify order</td><td>Stock too low, phone already used, or a Shopify outage</td><td>Fixed automatically for stock and phone. Otherwise run the <b>daily check</b>.</td></tr>
 <tr><td>"This app is not approved to access the Order object"</td><td>The Shopify app lacks protected customer data access</td><td>Use the approved app's client ID and secret (<code>SHOPIFY_CLIENT_ID</code> / <code>SHOPIFY_CLIENT_SECRET</code>); the token renews itself</td></tr>

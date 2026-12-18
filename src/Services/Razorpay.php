@@ -99,6 +99,20 @@ final class Razorpay
         return self::request('POST', '/payments/' . rawurlencode($paymentId) . '/refund', $notes ? ['notes' => $notes] : []);
     }
 
+    /**
+     * The subscription a payment was made for, via its invoice (Razorpay creates one invoice per
+     * charge, and the payment entity itself doesn't name the subscription). Null for other payments.
+     */
+    public static function subscriptionIdOfPayment(array $payment): ?string
+    {
+        $invoiceId = (string) ($payment['invoice_id'] ?? '');
+        if ($invoiceId === '') {
+            return null;
+        }
+        $invoice = self::request('GET', '/invoices/' . rawurlencode($invoiceId));
+        return isset($invoice['subscription_id']) ? (string) $invoice['subscription_id'] : null;
+    }
+
     /** A payment with its card details (network, last 4) expanded. */
     public static function fetchPayment(string $paymentId): array
     {

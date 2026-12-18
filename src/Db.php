@@ -44,16 +44,42 @@ final class Db
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_TIMEOUT => 10,
                 $disablePrepares => true,
+                // Web requests reuse the PHP worker's connection: opening one to the hosted database
+                // (TLS + pooler sign-in) takes over a second, and the result page polls every 2 seconds.
+                PDO::ATTR_PERSISTENT => PHP_SAPI !== 'cli' && Config::get('DB_PERSISTENT') !== 'false',
             ]);
+            // A reused connection must never carry an open transaction into the next request.
+            register_shutdown_function(static function (): void {
+                if (self::$pdo !== null && self::$pdo->inTransaction()) {
+                    self::$pdo->rollBack();
+                }
+            });
         }
         return self::$pdo;
     }
 
+    /** True when a reused connection has been closed by the server (idle timeout, pooler restart). */
+    private static function connectionLost(\PDOException $error): bool
+    {
+        return (bool) preg_match('/server closed the connection|no connection to the server|SSL SYSCALL|connection.*(reset|terminated|lost)|SQLSTATE\[(08|57P)/i', $error->getMessage());
+    }
+
     public static function run(string $sql, array $params = []): PDOStatement
     {
-        $statement = self::pdo()->prepare($sql);
-        $statement->execute(array_values($params));
-        return $statement;
+        try {
+            $statement = self::pdo()->prepare($sql);
+            $statement->execute(array_values($params));
+            return $statement;
+        } catch (\PDOException $error) {
+            // A stale reused connection: reconnect once (never inside a transaction, which would be lost).
+            if (self::$pdo === null || self::$pdo->inTransaction() || !self::connectionLost($error)) {
+                throw $error;
+            }
+            self::$pdo = null;
+            $statement = self::pdo()->prepare($sql);
+            $statement->execute(array_values($params));
+            return $statement;
+        }
     }
 
     /** @return list<array<string, mixed>> */

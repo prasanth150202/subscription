@@ -8,6 +8,7 @@ use App\Http\Request;
 use App\Http\Response;
 use App\Logger;
 use App\Repo;
+use App\Services\CheckoutPayments;
 use App\Services\CheckoutResult;
 use App\Services\ManageLink;
 use App\Services\Razorpay;
@@ -43,6 +44,8 @@ final class SubscriptionStatus
 
     public static function handle(Request $request): void
     {
+        // The page polls this; every answer must be fresh.
+        header('Cache-Control: no-store');
         $subscriptionId = is_string($_GET['subscription_id'] ?? null) ? trim($_GET['subscription_id']) : '';
         $paymentId = is_string($_GET['payment_id'] ?? null) ? trim($_GET['payment_id']) : '';
         $token = is_string($_GET['token'] ?? null) ? trim($_GET['token']) : '';
@@ -55,42 +58,55 @@ final class SubscriptionStatus
             Response::json(['error' => 'Invalid or expired link'], 403);
             return;
         }
-        $s = Repo::subscriptionByRazorpayId($subscriptionId);
-        if (!$s) {
+        $details = Repo::subscriptionWithDetails($subscriptionId);
+        if (!$details) {
             Response::json(['error' => 'Subscription not found'], 404);
             return;
         }
+        [$s, $items, $payments] = $details;
 
-        $items = Repo::subscriptionItems($s['id']);
-        $payments = Repo::paymentsForSubscription($s['id']);
+        // A payment the database doesn't know yet (the callback or webhook hasn't saved it): ask
+        // Razorpay, and save it when it is paid and belongs to this subscription.
+        $rzPayment = null;
+        if ($paymentId !== '' && !in_array($paymentId, array_column($payments, 'razorpayPaymentId'), true)) {
+            $check = CheckoutPayments::check($subscriptionId, $paymentId);
+            if ($check['paid']) {
+                CheckoutPayments::record($s, $check['payment']);
+                $s = Repo::subscriptionById($s['id']) ?? $s;
+                $payments = Repo::paymentsForSubscription($s['id']);
+            }
+            // Shown for its method / failure reason only if it really is this subscription's payment.
+            $rzPayment = $check['paid'] ? null : $check['payment'];
+        }
 
         // The payment to show: the one in the link if it belongs here, otherwise the latest one.
+        // (A retry or an old link can carry another payment id: then the latest payment is shown.)
         $payment = null;
         foreach ($payments as $p) {
-            if ($paymentId === '' || $p['razorpayPaymentId'] === $paymentId) {
+            if ($p['razorpayPaymentId'] === $paymentId) {
                 $payment = $p;
             }
         }
+        if ($payment === null && $rzPayment === null && $payments) {
+            $payment = $payments[count($payments) - 1];
+        }
 
-        // Method details (UPI, card ••••1234, ...) and, before the webhook arrives, the amount.
-        $rzPayment = null;
-        $lookup = $payment['razorpayPaymentId'] ?? $paymentId;
-        if ($lookup !== '' && ($payment === null || $payment['shopifyOrderName'])) {
-            try {
-                $rzPayment = Razorpay::fetchPayment($lookup);
-            } catch (RazorpayError $error) {
-                Logger::warn('Status page could not load the payment from Razorpay', ['paymentId' => $lookup, 'err' => $error->getMessage()]);
-            }
+        // Method details (UPI, card ••••1234, ...), once the order exists. Cached, so polling stays fast.
+        if ($payment !== null && $payment['shopifyOrderName'] && $rzPayment === null) {
+            $rzPayment = self::cachedPayment($payment['razorpayPaymentId']);
         }
 
         $status = (string) $s['status'];
-        $paidInRazorpay = $rzPayment && in_array($rzPayment['status'] ?? '', ['authorized', 'captured'], true);
         $state = match (true) {
+            $payment !== null && in_array($payment['status'], ['refunded', 'refund_pending'], true) => 'ended',
             $payment !== null && (bool) $payment['shopifyOrderName'] => 'confirmed',
-            $payment !== null || $paidInRazorpay || in_array($status, ['authenticated', 'active'], true) && $paymentId !== '' => 'processing',
+            // Never "awaiting payment" once a captured or authorized payment exists.
+            $payment !== null && in_array($payment['status'], CheckoutPayments::PAID, true) => 'processing',
             in_array($status, ['pending', 'halted'], true) => 'payment_problem',
             $status === 'paused' => 'paused',
             in_array($status, Repo::FINAL_STATUSES, true) => 'ended',
+            // Razorpay says it's running but the payment isn't saved yet (the webhook will add it).
+            in_array($status, ['authenticated', 'active'], true) => 'processing',
             default => 'awaiting_payment',
         };
 
@@ -147,6 +163,37 @@ final class SubscriptionStatus
             'manageUrl' => in_array($state, ['confirmed', 'processing', 'payment_problem', 'paused'], true) ? ManageLink::url($s['razorpaySubscriptionId']) : null,
             'checkedAt' => gmdate('Y-m-d\TH:i:s\Z'),
         ]);
+    }
+
+    /** Razorpay's payment details, kept for a day: the method of a captured payment doesn't change. */
+    private static function cachedPayment(string $paymentId): ?array
+    {
+        $file = APP_ROOT . '/storage/cache/payments/' . preg_replace('/[^A-Za-z0-9_]/', '', $paymentId) . '.json';
+        if (is_file($file) && filemtime($file) > time() - 86400) {
+            $cached = json_decode((string) file_get_contents($file), true);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+        try {
+            $rz = Razorpay::fetchPayment($paymentId);
+        } catch (RazorpayError $error) {
+            Logger::warn('Status page could not load the payment from Razorpay', ['paymentId' => $paymentId, 'err' => $error->getMessage()]);
+            return null;
+        }
+        // Only what the page shows: method and masked details, never the full card or contact data.
+        $keep = [
+            'id' => $rz['id'] ?? $paymentId, 'status' => $rz['status'] ?? null, 'amount' => $rz['amount'] ?? null,
+            'created_at' => $rz['created_at'] ?? null, 'method' => $rz['method'] ?? null, 'bank' => $rz['bank'] ?? null,
+            'wallet' => $rz['wallet'] ?? null, 'vpa' => $rz['vpa'] ?? ($rz['upi']['vpa'] ?? null),
+            'card' => isset($rz['card']) && is_array($rz['card']) ? ['network' => $rz['card']['network'] ?? null, 'last4' => $rz['card']['last4'] ?? null] : null,
+            'error_description' => $rz['error_description'] ?? null,
+        ];
+        if (!is_dir(dirname($file))) {
+            @mkdir(dirname($file), 0750, true);
+        }
+        @file_put_contents($file, json_encode($keep), LOCK_EX);
+        return $keep;
     }
 
     /** "UPI · s•••@razorpay", "Visa card •••• 1111", "Netbanking · HDFC", ... without full card or UPI details. */

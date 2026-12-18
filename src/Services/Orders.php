@@ -25,7 +25,8 @@ final class Orders
             }
 
             $payment = Repo::paymentById($paymentId);
-            if (!$payment || $payment['shopifyOrderId'] || in_array($payment['status'], ['refunded', 'refund_pending'], true)) {
+            // Only captured payments get an order: "authorized" ones (saved at checkout) wait for the capture.
+            if (!$payment || $payment['shopifyOrderId'] || $payment['status'] !== 'captured') {
                 return null;
             }
 

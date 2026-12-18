@@ -11,7 +11,8 @@ use App\Config;
  *
  * The link carries only non-personal fields: status, subscription id, payment id, Razorpay's error
  * fields, and a token. The page passes the token to GET /api/subscriptions/status to load the details,
- * and the token only works for that subscription (and payment), so nobody can look up other customers.
+ * and the token only works for that subscription, so nobody can look up other customers. It isn't tied
+ * to the payment (the customer may retry with another one) and doesn't expire.
  */
 final class CheckoutResult
 {
@@ -24,16 +25,21 @@ final class CheckoutResult
         return substr(hash_hmac('sha256', "$subscriptionId|$paymentId", $key), 0, 32);
     }
 
+    /** Accepts the subscription-only token, and older links whose token also covered the payment id. */
     public static function verify(string $subscriptionId, string $paymentId, string $token): bool
     {
-        return $token !== '' && hash_equals(self::token($subscriptionId, $paymentId), $token);
+        if ($token === '') {
+            return false;
+        }
+        return hash_equals(self::token($subscriptionId), $token)
+            || ($paymentId !== '' && hash_equals(self::token($subscriptionId, $paymentId), $token));
     }
 
     /** @param array<string, string|null> $extra e.g. error_code, error_description */
     public static function url(string $status, string $subscriptionId, string $paymentId = '', array $extra = []): string
     {
         $params = ['status' => $status, 'subscription_id' => $subscriptionId, 'payment_id' => $paymentId] + $extra
-            + ['token' => self::token($subscriptionId, $paymentId)];
+            + ['token' => self::token($subscriptionId)];
         $params = array_filter($params, static fn ($v) => $v !== null && $v !== '');
         return Config::str('CHECKOUT_RESULT_URL') . '?' . http_build_query($params);
     }

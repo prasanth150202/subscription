@@ -9,6 +9,7 @@ use App\Http\Request;
 use App\Http\Response;
 use App\Logger;
 use App\Repo;
+use App\Services\CheckoutPayments;
 use App\Services\Email;
 use App\Services\ManageLink;
 use App\Services\Orders;
@@ -61,6 +62,13 @@ final class Webhooks
 
     private static function handleEvent(string $eventName, array $payload): void
     {
+        // payment.captured has no subscription in it. It often arrives before subscription.charged,
+        // so the order can be created from it; whichever comes first creates it, the other skips.
+        if ($eventName === 'payment.captured' && is_array($payload['payment']['entity'] ?? null)) {
+            self::paymentCaptured($payload['payment']['entity']);
+            return;
+        }
+
         $rzSub = $payload['subscription']['entity'] ?? null;
         if (!is_array($rzSub)) {
             Logger::debug('Ignoring webhook without a subscription', ['event' => $eventName]);
@@ -131,6 +139,27 @@ final class Webhooks
                     Email::sendSubscriptionCancelled($sub['email'], $sub['name']);
                 }
                 break;
+        }
+    }
+
+    /** A captured subscription payment: save it (or move it from authorized) and create its order. */
+    private static function paymentCaptured(array $rzPayment): void
+    {
+        $id = (string) ($rzPayment['id'] ?? '');
+        $payment = Repo::paymentByRazorpayId($id);
+        $sub = $payment ? Repo::subscriptionById($payment['subscriptionId']) : null;
+        if (!$sub) {
+            // Not saved yet: find its subscription through the invoice (one-time payments have none).
+            $subscriptionId = Razorpay::subscriptionIdOfPayment($rzPayment);
+            $sub = $subscriptionId ? Repo::subscriptionByRazorpayId($subscriptionId) : null;
+            if (!$sub) {
+                Logger::debug('payment.captured for a payment that is not a known subscription charge', ['paymentId' => $id]);
+                return;
+            }
+        }
+        $payment = CheckoutPayments::record($sub, $rzPayment + ['status' => 'captured']);
+        if ($payment) {
+            Orders::fulfilPayment($payment['id']);
         }
     }
 }
