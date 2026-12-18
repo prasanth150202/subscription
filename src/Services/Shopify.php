@@ -116,24 +116,37 @@ final class Shopify
 
     public static function findOrCreateCustomer(string $email, string $name, string $phone): string
     {
-        $found = self::graphql(
-            'query FindCustomer($query: String!) {
-              customers(first: 1, query: $query) { nodes { id } }
-            }',
-            ['query' => 'email:"' . str_replace('"', '', $email) . '"']
-        );
-        $existing = $found['customers']['nodes'][0] ?? null;
+        // Exact lookup, not search: search lags a few minutes behind, so a customer who subscribes
+        // twice in a row would not be found and creating them again fails with "Email has already been taken".
+        $existing = self::customerIdByEmail($email);
         if ($existing) {
-            return $existing['id'];
+            return $existing;
         }
 
-        $created = self::graphql(
-            'mutation CreateCustomer($input: CustomerInput!) {
+        $mutation = 'mutation CreateCustomer($input: CustomerInput!) {
               customerCreate(input: $input) { customer { id } userErrors { field message } }
-            }',
-            ['input' => ['email' => $email, 'phone' => $phone] + self::splitName($name)]
-        );
-        self::assertNoUserErrors('customerCreate', $created['customerCreate']['userErrors'] ?? []);
+            }';
+        $created = self::graphql($mutation, ['input' => ['email' => $email, 'phone' => $phone] + self::splitName($name)]);
+        $errors = $created['customerCreate']['userErrors'] ?? [];
+
+        // Shopify allows a phone number on only one customer. Customers can share a phone (family,
+        // a new email), so create this one without it: the phone stays on every order and shipping
+        // address, and in the customer note.
+        $phoneTaken = $errors && array_filter($errors, static fn (array $e) => in_array('phone', (array) ($e['field'] ?? []), true));
+        if ($phoneTaken) {
+            Logger::info('Phone already used by another Shopify customer; creating the customer without it');
+            $created = self::graphql($mutation, ['input' => [
+                'email' => $email,
+                'note' => "Phone: $phone (also on another customer)",
+            ] + self::splitName($name)]);
+            $errors = $created['customerCreate']['userErrors'] ?? [];
+        }
+        // Created by a parallel request (webhook and callback at the same moment): use that one.
+        $emailTaken = $errors && array_filter($errors, static fn (array $e) => in_array('email', (array) ($e['field'] ?? []), true));
+        if ($emailTaken && ($existing = self::customerIdByEmail($email))) {
+            return $existing;
+        }
+        self::assertNoUserErrors('customerCreate', $errors);
         $customer = $created['customerCreate']['customer'] ?? null;
         if (!$customer) {
             throw new ShopifyError('customerCreate returned no customer');
@@ -219,6 +232,15 @@ final class Shopify
     }
 
     /** 98999 paise => "989.99" */
+    private static function customerIdByEmail(string $email): ?string
+    {
+        $data = self::graphql(
+            'query($email: String!) { customerByIdentifier(identifier: { emailAddress: $email }) { id } }',
+            ['email' => $email]
+        );
+        return $data['customerByIdentifier']['id'] ?? null;
+    }
+
     /** @return array{id: string, name: string, fulfillmentStatus: string, cancelledAt: ?string}|null */
     public static function getOrder(string $orderId): ?array
     {
