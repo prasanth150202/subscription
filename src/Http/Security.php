@@ -44,10 +44,10 @@ final class Security
     /** The storefront calls /api from the browser. Returns true when the request was a preflight that is now answered. */
     public static function cors(Request $request): bool
     {
-        $allowed = [
-            self::origin(Config::str('STORE_URL')),
-            'https://' . Config::str('SHOPIFY_STORE_DOMAIN'),
-        ];
+        $store = self::origin(Config::str('STORE_URL'));
+        // The store address with and without "www." (customers can arrive on either).
+        $twin = preg_match('#^(https?://)www\.(.+)$#', $store, $m) ? $m[1] . $m[2] : preg_replace('#^(https?://)#', '$1www.', $store);
+        $allowed = [$store, $twin, 'https://' . Config::str('SHOPIFY_STORE_DOMAIN')];
         $origin = $request->header('origin');
         header('Vary: Origin', false);
         if ($origin !== null && in_array($origin, $allowed, true)) {

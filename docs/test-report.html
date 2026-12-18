@@ -172,7 +172,8 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Real approval on the live site</td><td>Connected</td><td><span class="tag t-ok">Pass</span> Hapliearth connected 18 Dec 3:11 pm, scopes read_products, write_customers, write_orders, refresh token valid 90 days</td></tr>
 <tr><td>Live basket after connecting (Peanut Butter Muesli 400g, 3 months, ₹339.15/month)</td><td>Subscription created</td><td><span class="tag t-ok">Pass</span> <code>sub_UDStGcrtuNr1zi</code> (unpaid draft)</td></tr>
 <tr><td>Connection check on the admin page</td><td>Shows Working</td><td><span class="tag t-ok">Pass</span> after fixing an empty-variables bug in the check</td></tr>
-<tr><td>Automatic hourly renewal</td><td>New token about 5 minutes before the hour ends</td><td><span class="tag t-info">Waiting</span> first renewal around 10:36 UTC</td></tr>
+<tr><td>Renewal with the refresh token (forced, 18 Dec 09:50 UTC)</td><td>New access token and new refresh token saved; both expiry dates move forward</td><td><span class="tag t-ok">Pass</span> new token works locally and on the live site (admin page Working, live basket HTTP 201)</td></tr>
+<tr><td>Renewal by itself when the hour is up</td><td>Happens on the first Shopify request after about 10:45 UTC</td><td><span class="tag t-info">Waiting</span></td></tr>
 </table></div>
 
 <!-- ------------------------------------------------------------------ -->
