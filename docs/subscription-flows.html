@@ -76,7 +76,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
   <li><b>Customer builds a basket</b><span>Chooses products and quantities, a plan length and fills in name, email, phone and address.</span></li>
   <li><b>Basket page calls <code>POST /api/subscriptions</code></b><span>It sends the items, plan, customer details and the monthly price it showed (<code>expectedMonthlyAmount</code>).</span></li>
   <li><b>Server checks and prices</b><span>It reads live prices and stock from Shopify and applies the plan discount. The monthly price is the basket total × (100 − discount) ÷ 100, rounded to the paisa.</span></li>
-  <li><b>Server gets a Razorpay plan</b><span>It uses one plan per monthly amount and length, reused for every basket with the same price.</span></li>
+  <li><b>Server gets a Razorpay plan</b><span>It uses one active plan per monthly amount and length, reused for every basket with the same price. If none is active (none yet, or the admin retired it) it creates one.</span></li>
   <li><b>Server creates the subscription</b><span>It's created in Razorpay with exactly 3, 6 or 12 charges, then saved with its items at the locked prices.</span></li>
   <li><b>Basket page opens Razorpay Checkout</b><span>It uses the <code>checkout</code> options from the response.</span></li>
 </ol>
@@ -214,7 +214,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
   </ul>
 </td></tr>
 <tr><td><b>New subscription</b></td><td>Build a basket for a customer and get a payment link</td></tr>
-<tr><td><b>Plans</b></td><td>Plan options and the Razorpay plans the server created</td></tr>
+<tr><td><b>Plans</b></td><td>Plan options and all Razorpay plans. <b>Create plan</b> makes a plan in Razorpay for a monthly price and length; baskets at that price then use it. <b>Retire</b> stops new subscriptions using a plan (Razorpay plans can&#39;t be deleted or edited); subscriptions already on it keep being charged. <b>Restore</b> brings a retired plan back if no other plan holds that price and length.</td></tr>
 <tr><td><b>Cancellations</b></td><td>Every cancellation: when, customer, plan, by customer or admin, reason, outcome (ends on, or cancelled immediately), order cancelled and refund ID. Totals for refunds and "ending after this month", plus a "Why customers cancel" summary.</td></tr>
 </tbody></table></div>
 <p class="note">Admin buttons only accept clicks from the admin page itself; posts from other sites are blocked.</p>

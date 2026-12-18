@@ -60,7 +60,10 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | GET | `/admin` | Admin (HTTP Basic auth, password `ADMIN_PASSWORD`): subscriptions by status, search |
 | GET | `/admin/subscriptions/{id}` | One subscription: basket, payments, orders; edit customer and address; sync, pause, resume, cancel, delete draft |
 | GET/POST | `/admin/new`, `/admin/subscriptions` | Create a basket subscription and get its payment link |
-| GET | `/admin/plans` | Plan options and the Razorpay plans the server created |
+| GET | `/admin/plans` | Plan options and the Razorpay plans, with a form to create a plan |
+| POST | `/admin/plans` | Create a Razorpay plan (name, monthly ₹, length, description) |
+| POST | `/admin/plans/{id}/retire` | Stop new subscriptions using a plan; running ones keep going |
+| POST | `/admin/plans/{id}/restore` | Use a retired plan again (refused if another plan holds that price and length) |
 
 ### Basket subscriptions
 

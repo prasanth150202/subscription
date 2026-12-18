@@ -72,21 +72,20 @@
       <div class="sc-items" data-f="items"></div>
       <div class="sc-rows">
         <div class="sc-row"><span>Plan</span><strong data-f="plan"></strong></div>
-        <div class="sc-row"><span>Basket value</span><strong data-f="basket"></strong></div>
+        <div class="sc-row"><span>Box price</span><strong data-f="basket"></strong></div>
         <div class="sc-row is-disc"><span data-f="disc-lbl">Subscription discount</span><strong data-f="disc"></strong></div>
-        <div class="sc-row is-total"><span>Charged every month</span><strong data-f="monthly"></strong></div>
-        <div class="sc-row"><span>Deliveries paid</span><strong data-f="charges"></strong></div>
-        <div class="sc-row"><span>Next charge</span><strong data-f="next"></strong></div>
+        <div class="sc-row is-total"><span>You pay every month</span><strong data-f="monthly"></strong></div>
+        <div class="sc-row"><span>Boxes paid for</span><strong data-f="charges"></strong></div>
+        <div class="sc-row"><span>Next payment</span><strong data-f="next"></strong></div>
       </div>
     </div>
 
     <div class="sc-card" data-f="pay-card" hidden>
       <h2 class="sc-h2">Payment details</h2>
       <div class="sc-rows">
-        <div class="sc-row"><span>Amount</span><strong data-f="pay-amount"></strong></div>
+        <div class="sc-row"><span>Amount paid</span><strong data-f="pay-amount"></strong></div>
         <div class="sc-row"><span>Paid with</span><strong data-f="pay-method"></strong></div>
-        <div class="sc-row"><span>Payment ID</span><strong data-f="pay-id"></strong></div>
-        <div class="sc-row"><span>Subscription ID</span><strong data-f="sub-id"></strong></div>
+        <div class="sc-row"><span>Payment reference</span><strong data-f="pay-id"></strong></div>
         <div class="sc-row"><span>Date</span><strong data-f="pay-date"></strong></div>
       </div>
     </div>
@@ -111,7 +110,7 @@
     function buttons(list){var b=$('btns');b.innerHTML='';list.forEach(function(x){var a=document.createElement('a');a.className='sc-btn'+(x.primary?' is-primary':'');a.href=x.href;a.textContent=x.label;if(x.ext){a.rel='noopener'}b.appendChild(a)})}
     function errorBox(lines){var e=$('error');e.innerHTML='';if(!lines.length){e.hidden=true;return}lines.forEach(function(l,i){var d=document.createElement('div');if(l.code){var c=document.createElement('code');c.textContent=l.text;d.appendChild(c)}else{d.textContent=l.text}e.appendChild(d)});e.hidden=false}
     function doneButtons(d){var l=[{label:'Continue shopping',href:'/',primary:true}];if(d&&d.manageUrl)l.push({label:'Manage subscription',href:d.manageUrl});buttons(l)}
-    function retryButtons(d){var list=[];if(d&&d.paymentLink)list.push({label:'Complete payment',href:d.paymentLink,primary:true,ext:true});list.push({label:d&&d.paymentLink?'Change my basket':'Try again',href:RETRY,primary:!(d&&d.paymentLink)});buttons(list)}
+    function retryButtons(d){var list=[];if(d&&d.paymentLink)list.push({label:'Finish payment',href:d.paymentLink,primary:true,ext:true});list.push({label:d&&d.paymentLink?'Change my basket':'Try again',href:RETRY,primary:!(d&&d.paymentLink)});buttons(list)}
 
     // Fill the detail cards from the status API.
     function details(d){
@@ -130,7 +129,7 @@
       }
       if(d.payment){
         set('pay-amount',money(d.payment.amountPaise));set('pay-method',d.payment.methodLabel||'Online payment');
-        set('pay-id',d.payment.id);set('sub-id',s.id);set('pay-date',date(d.payment.paidAt));show('pay-card',true);
+        set('pay-id',d.payment.id);set('pay-date',date(d.payment.paidAt));show('pay-card',true);
       }
       if(d.order){set('order',d.order.name);set('sub-status',s.statusLabel||s.status);show('order-card',true)}
     }
@@ -141,21 +140,21 @@
         .then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok)throw j;return j})});
     }
 
-    // Successful payment: wait for the webhook to create the Shopify order.
+    // Successful payment: wait until the order exists.
     function success(){
-      hero('success','✓','Payment successful','Thank you! Your subscription is set up. We are creating your order now.');
-      show('progress',true);set('progress-text','Confirming your order…');
+      hero('success','✓','Payment successful','Thank you! We\'re getting your first box ready.');
+      show('progress',true);set('progress-text','Just a moment…');
       load().then(function(d){last=d;details(d);
         var name=(d.customer&&d.customer.firstName)?', '+d.customer.firstName:'';
         if(d.state==='confirmed'){
           show('progress',false);
-          hero('success','✓','Order confirmed'+name+'!','Your first box is on its way. You\'ll get an email confirmation, and we\'ll charge '+money(d.subscription.monthlyAmountPaise)+' automatically each month.');
+          hero('success','✓','Order confirmed'+name+'!','Your first box will be on its way soon. We\'ve sent you an email. '+money(d.subscription.monthlyAmountPaise)+' will be paid automatically every month.');
           doneButtons(d);return;
         }
         if(d.state==='processing'&&++polls<POLL_MAX){setTimeout(success,POLL_MS);return}
         if(d.state==='processing'){
           show('progress',false);
-          hero('success','✓','Payment received'+name,'Your order is taking a little longer to confirm. It will appear in your email shortly; no need to pay again.');
+          hero('success','✓','Payment received'+name,'Your payment went through. We\'re still getting your order ready and will email you soon. Please don\'t pay again.');
           doneButtons(d);return;
         }
         // The app sees something else (e.g. a failed first charge): show that instead.
@@ -163,19 +162,17 @@
       }).catch(function(){
         if(++polls<5){setTimeout(success,POLL_MS);return}
         show('progress',false);
-        hero('success','✓','Payment successful','We couldn\'t load your order details right now, but your payment went through. You\'ll get an email confirmation shortly.');
-        if(P.payment_id)errorBox([{text:'Payment ID: '+P.payment_id,code:true}]);
+        hero('success','✓','Payment successful','Your payment went through. We can\'t show the details right now, but we\'ll email you soon. Please don\'t pay again.');
+        if(P.payment_id)errorBox([{text:'Payment reference: '+P.payment_id,code:true}]);
         buttons([{label:'Continue shopping',href:'/',primary:true}]);
       });
     }
 
     function failed(){
-      hero('failed','!','Payment failed',P.error_description||'Your payment did not go through. You have not been charged for the subscription.');
+      hero('failed','!','Payment failed',P.error_description||'Your payment didn\'t go through. No money was taken.');
       var lines=[];
-      if(P.error_reason||P.error_code)lines.push({text:'Reason: '+(P.error_reason||P.error_code).replace(/_/g,' ')});
-      if(P.error_step)lines.push({text:'Step: '+P.error_step.replace(/_/g,' ')});
-      if(P.payment_id)lines.push({text:'Payment ID: '+P.payment_id,code:true});
-      lines.push({text:'If money was deducted, it is refunded automatically by your bank within 5–7 working days.'});
+      lines.push({text:'If money was taken from your account, it will come back automatically in 5–7 working days.'});
+      if(P.payment_id)lines.push({text:'Payment reference: '+P.payment_id,code:true});
       errorBox(lines);retryButtons(null);
       if(P.subscription_id&&P.token)load().then(function(d){
         // A retry may already have succeeded: show the real outcome.
@@ -186,9 +183,9 @@
 
     function notPaid(kind){
       var t=kind==='timeout'
-        ?['Payment window timed out','The payment window was open too long and closed for your security. No money has been taken.']
-        :['Payment cancelled','You closed the payment window before finishing. No money has been taken.'];
-      hero('', kind==='timeout'?'⏱':'×',t[0],t[1]+' Your basket is saved below; you can finish paying any time.');
+        ?['Time ran out','The payment page closed because it was open too long. No money was taken.']
+        :['Payment not finished','You closed the payment page before paying. No money was taken.'];
+      hero('', kind==='timeout'?'⏱':'×',t[0],t[1]+' You can try again any time.');
       retryButtons(null);
       if(P.subscription_id&&P.token)load().then(function(d){
         if(d.state==='confirmed'||d.state==='processing'){success();return}
@@ -199,24 +196,24 @@
     // States the status API can report that don't match the link (e.g. halted, cancelled).
     function other(d){
       var map={
-        payment_problem:['!','Payment problem','We couldn\'t collect your last payment. Razorpay will retry automatically; please make sure your account or card has enough balance.'],
-        paused:['‖','Subscription paused','Your subscription is paused. Contact us to resume it.'],
-        ended:['✓','Subscription ended','This subscription is no longer active.'],
-        awaiting_payment:['…','Payment not completed','We haven\'t received the payment for this subscription yet.']
+        payment_problem:['!','Payment problem','We couldn\'t take this month\'s payment. We\'ll try again in a few days, so please make sure there is enough money in your account or card.'],
+        paused:['‖','Subscription paused','Your subscription is on hold. Contact us to start it again.'],
+        ended:['✓','Subscription ended','This subscription has ended.'],
+        awaiting_payment:['…','Payment not completed','We haven\'t received your payment yet.']
       },m=map[d.state]||map.awaiting_payment;
       hero(d.state==='payment_problem'?'failed':'',m[0],m[1],m[2]);
       details(d);if(d.manageUrl)doneButtons(d);else retryButtons(d);
     }
 
-    if(!API){hero('failed','!','Setup needed','The subscription app URL is missing in the theme editor.');return}
+    if(!API){hero('failed','!','Page not ready','This page isn\'t working right now. Please contact us.');return}
     if(!P.subscription_id||!P.token){
-      hero('','?','Nothing to show here','This page shows the result of a subscription payment. Start from your basket to subscribe.');
+      hero('','?','Nothing to show here','Build your box first, then come back here after paying.');
       buttons([{label:'Build your basket',href:RETRY,primary:true}]);return;
     }
     if(P.status==='success')success();
     else if(P.status==='failed')failed();
     else if(P.status==='timeout'||P.status==='cancelled')notPaid(P.status);
-    else load().then(function(d){if(d.state==='confirmed'||d.state==='processing')success();else other(d)}).catch(function(){hero('failed','!','Link expired','This link is no longer valid.');buttons([{label:'Build your basket',href:RETRY,primary:true}])});
+    else load().then(function(d){if(d.state==='confirmed'||d.state==='processing')success();else other(d)}).catch(function(){hero('failed','!','Link not working','This link has expired. Check your email for your order details.');buttons([{label:'Build your basket',href:RETRY,primary:true}])});
   })();
   </script>
 </section>

@@ -16,6 +16,7 @@ use App\Services\BasketError;
 use App\Services\BasketSubscriptions;
 use App\Services\Cancellation;
 use App\Services\ManageLink;
+use App\Services\Plans;
 use App\Services\Razorpay;
 use App\Services\RazorpayError;
 use App\Services\Shopify;
@@ -626,32 +627,128 @@ final class Admin
         Response::html(self::page('Cancellations', $body, 'cancellations'));
     }
 
+    /** GET /admin/plans: plan options, the Razorpay plans in use or retired, create and retire. */
     public static function plans(Request $request): void
     {
+        $lengths = array_keys(Config::subscriptionPlans());
         $rows = '';
         foreach (Repo::plansWithUsage() as $p) {
             $mode = str_starts_with($p['razorpayKeyId'], 'rzp_live_') ? '<span class="good">Live</span>' : '<span class="muted">Test</span>';
-            $rows .= '<tr><td><code>' . self::e($p['planId']) . '</code></td><td>' . self::money($p['amountPaise']) . '<span class="muted">/mo</span></td>
-                <td>' . $p['months'] . ' months</td><td>' . self::money($p['amountPaise'] * $p['months']) . '</td>
-                <td>' . $p['running'] . ' running / ' . $p['total'] . ' total</td><td>' . $mode . '</td><td>' . self::formatDate($p['createdAt']) . '</td></tr>';
+            $retired = $p['retiredAt'] !== null;
+            $state = $retired
+                ? '<span class="badge muted">Retired</span><br><span class="muted">' . self::formatDate($p['retiredAt']) . '</span>'
+                : '<span class="badge good">In use</span>';
+            $action = $retired
+                ? self::action('/admin/plans/' . $p['id'] . '/restore', 'Restore', 'Use this plan again for new subscriptions at this price and length?')
+                : self::action('/admin/plans/' . $p['id'] . '/retire', 'Retire', 'Retire plan ' . $p['planId'] . '? New subscriptions at this price will get a new plan. The '
+                    . $p['running'] . ' running subscription(s) on it keep being charged as now.', null, [], 'danger');
+            $rows .= '<tr' . ($retired ? ' class="muted"' : '') . '>
+                <td>' . self::e($p['name'] ?? $p['months'] . '-month subscription') . '<br><code>' . self::e($p['planId']) . '</code></td>
+                <td>' . self::money($p['amountPaise']) . '<span class="muted">/mo</span></td>
+                <td>' . $p['months'] . ' months<br><span class="muted">' . self::money($p['amountPaise'] * $p['months']) . ' in all</span></td>
+                <td>' . $p['running'] . ' running / ' . $p['total'] . ' total</td>
+                <td>' . ($p['createdBy'] === 'admin' ? 'Admin' : 'Automatic') . '<br><span class="muted">' . self::formatDate($p['createdAt']) . '</span></td>
+                <td>' . $mode . '</td><td>' . $state . '</td><td>' . $action . '</td></tr>';
         }
         $discounts = '';
         foreach (Config::subscriptionPlans() as $months => $discount) {
             $discounts .= '<tr><td>' . $months . ' months</td><td>' . $discount . '% off</td><td>' . $months . ' monthly charges</td></tr>';
         }
+        $lengthOptions = '';
+        foreach ($lengths as $m) {
+            $lengthOptions .= '<option value="' . $m . '">' . $m . ' months</option>';
+        }
 
-        $body = '<h1>Plans</h1>
-            <section><h2>Plan options</h2>
+        $body = self::flash() . '<h1>Plans</h1>
+            <section><h2>Create a plan</h2>
+              <p class="muted">Creates the plan in Razorpay (monthly billing). Basket subscriptions whose monthly price and length match it will use it.
+                The server also creates plans automatically when needed, so this is optional.</p>
+              <form method="post" action="/admin/plans" class="form"><div class="fields">
+                <label class="wide">Plan name <input name="name" required maxlength="100" placeholder="e.g. Glow box – 6 months"></label>
+                <label>Monthly price (₹) <input name="amount" required inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" placeholder="1499.00"></label>
+                <label>Length <select name="months">' . $lengthOptions . '</select></label>
+                <label class="wide">Description (optional) <input name="description" maxlength="255" placeholder="Shown on the Razorpay payment page"></label>
+              </div>
+                <div><button class="primary">Create plan in Razorpay</button></div>
+              </form>
+            </section>
+            <section><h2>Razorpay plans</h2>
+              <p class="muted">Razorpay doesn\'t allow plans to be edited or deleted. <b>Retire</b> stops new subscriptions using a plan
+                (a new one is created when needed); subscriptions already on it keep running. To stop those, cancel them from their page.</p>
+              <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Length</th><th>Subscriptions</th><th>Created</th><th>Mode</th><th>Status</th><th></th></tr></thead>
+              <tbody>' . ($rows ?: '<tr><td colspan="8" class="muted">None yet.</td></tr>') . '</tbody></table></div>
+            </section>
+            <section><h2>Plan options on the store</h2>
               <p class="muted">From <code>SUBSCRIPTION_PLANS</code> in the server .env. The storefront must show the same numbers.</p>
               <table><thead><tr><th>Length</th><th>Discount</th><th>Billing</th></tr></thead><tbody>' . $discounts . '</tbody></table>
-            </section>
-            <section><h2>Razorpay plans created by the server</h2>
-              <p class="muted">One per monthly amount and length, reused for every basket with the same price.
-                Razorpay doesn\'t allow plans to be edited or deleted; unused ones are harmless.</p>
-              <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Length</th><th>Full term</th><th>Subscriptions</th><th>Mode</th><th>Created</th></tr></thead>
-              <tbody>' . ($rows ?: '<tr><td colspan="7" class="muted">None yet. They are created with the first basket subscription.</td></tr>') . '</tbody></table></div>
             </section>';
         Response::html(self::page('Plans', $body, 'plans'));
+    }
+
+    /** POST /admin/plans: create a plan in Razorpay. */
+    public static function createPlan(Request $request): void
+    {
+        $form = $request->body() ?? [];
+        $name = trim(strip_tags(is_string($form['name'] ?? null) ? $form['name'] : ''));
+        $description = trim(strip_tags(is_string($form['description'] ?? null) ? $form['description'] : ''));
+        $amount = is_string($form['amount'] ?? null) ? str_replace([',', '₹', ' '], '', $form['amount']) : '';
+        $months = (int) ($form['months'] ?? 0);
+
+        $back = static fn (?string $msg, ?string $err = null) => Response::redirect('/admin/plans?' . http_build_query(array_filter(['msg' => $msg, 'err' => $err])));
+        if ($name === '' || mb_strlen($name) > 100) {
+            $back(null, 'Enter a plan name (up to 100 characters).');
+            return;
+        }
+        if (!preg_match('/^\d+(\.\d{1,2})?$/', $amount) || (float) $amount < 1 || (float) $amount > 500000) {
+            $back(null, 'Enter a monthly price between ₹1 and ₹5,00,000, e.g. 1499 or 1499.50.');
+            return;
+        }
+        if (!array_key_exists($months, Config::subscriptionPlans())) {
+            $back(null, 'Choose one of the plan lengths offered on the store.');
+            return;
+        }
+        $paise = (int) round(((float) $amount) * 100);
+        try {
+            $created = Plans::createFromAdmin($paise, $months, $name, mb_substr($description, 0, 255));
+        } catch (BasketError $error) {
+            $back(null, $error->getMessage());
+            return;
+        } catch (RazorpayError $error) {
+            $back(null, 'Razorpay: ' . $error->getMessage());
+            return;
+        }
+        $back($created['inUse']
+            ? "Created {$created['planId']} (" . self::money($paise) . "/month, $months months). Baskets at this price will use it."
+            : "Created {$created['planId']} in Razorpay, but another plan was saved for this price at the same moment and stays in use.");
+    }
+
+    /** POST /admin/plans/{id}/retire */
+    public static function retirePlan(Request $request, string $id): void
+    {
+        $plan = Repo::planById((int) $id);
+        if (!$plan) {
+            Response::redirect('/admin/plans?err=' . rawurlencode('Plan not found.'));
+            return;
+        }
+        Repo::retirePlan((int) $plan['id']);
+        Logger::info('Admin retired plan', ['planId' => $plan['planId']]);
+        Response::redirect('/admin/plans?msg=' . rawurlencode("Retired {$plan['planId']}. New subscriptions at this price get a new plan; existing ones keep running."));
+    }
+
+    /** POST /admin/plans/{id}/restore */
+    public static function restorePlan(Request $request, string $id): void
+    {
+        $plan = Repo::planById((int) $id);
+        if (!$plan) {
+            Response::redirect('/admin/plans?err=' . rawurlencode('Plan not found.'));
+            return;
+        }
+        if (!Repo::restorePlan((int) $plan['id'])) {
+            Response::redirect('/admin/plans?err=' . rawurlencode('Another plan is in use for this price and length. Retire that one first.'));
+            return;
+        }
+        Logger::info('Admin restored plan', ['planId' => $plan['planId']]);
+        Response::redirect('/admin/plans?msg=' . rawurlencode("Restored {$plan['planId']}: new subscriptions at this price use it again."));
     }
 
     // ---------------------------------------------------------------- existing endpoints

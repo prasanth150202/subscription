@@ -121,14 +121,19 @@ final class Repo
     {
         $placeholders = implode(', ', array_fill(0, count(self::FINAL_STATUSES), '?'));
         $rows = Db::all(
-            "SELECT p.\"planId\", p.\"razorpayKeyId\", p.\"amountPaise\", p.\"months\", p.\"createdAt\",
+            "SELECT p.\"id\", p.\"planId\", p.\"razorpayKeyId\", p.\"amountPaise\", p.\"months\", p.\"createdAt\",
+                    p.\"name\", p.\"createdBy\", p.\"retiredAt\",
                     COUNT(s.\"id\") AS \"total\",
                     COUNT(s.\"id\") FILTER (WHERE s.\"status\" NOT IN ($placeholders) AND s.\"status\" <> 'created') AS \"running\"
              FROM \"razorpay_plan\" p LEFT JOIN \"subscription\" s ON s.\"planId\" = p.\"planId\"
-             GROUP BY p.\"id\" ORDER BY p.\"createdAt\" DESC",
+             GROUP BY p.\"id\" ORDER BY (p.\"retiredAt\" IS NOT NULL), p.\"months\", p.\"amountPaise\", p.\"createdAt\" DESC",
             self::FINAL_STATUSES
         );
         return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'],
+            'name' => $r['name'],
+            'createdBy' => (string) $r['createdBy'],
+            'retiredAt' => Db::iso($r['retiredAt']),
             'planId' => (string) $r['planId'],
             'razorpayKeyId' => (string) $r['razorpayKeyId'],
             'amountPaise' => (int) $r['amountPaise'],
@@ -194,21 +199,47 @@ final class Repo
     public static function cachedPlanId(string $razorpayKeyId, int $amountPaise, int $months): ?string
     {
         $row = Db::one(
-            'SELECT "planId" FROM "razorpay_plan" WHERE "razorpayKeyId" = ? AND "amountPaise" = ? AND "months" = ?',
+            'SELECT "planId" FROM "razorpay_plan" WHERE "razorpayKeyId" = ? AND "amountPaise" = ? AND "months" = ? AND "retiredAt" IS NULL',
             [$razorpayKeyId, $amountPaise, $months]
         );
         return $row ? (string) $row['planId'] : null;
     }
 
     /** Keeps the first plan saved for this amount if two requests raced; returns the plan id to use. */
-    public static function cachePlanId(string $razorpayKeyId, int $amountPaise, int $months, string $planId): string
+    public static function cachePlanId(string $razorpayKeyId, int $amountPaise, int $months, string $planId, ?string $name = null, string $createdBy = 'auto'): string
     {
         Db::run(
-            'INSERT INTO "razorpay_plan" ("razorpayKeyId", "amountPaise", "months", "planId") VALUES (?, ?, ?, ?)
-             ON CONFLICT ("razorpayKeyId", "amountPaise", "months") DO NOTHING',
-            [$razorpayKeyId, $amountPaise, $months, $planId]
+            'INSERT INTO "razorpay_plan" ("razorpayKeyId", "amountPaise", "months", "planId", "name", "createdBy") VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT ("razorpayKeyId", "amountPaise", "months") WHERE "retiredAt" IS NULL DO NOTHING',
+            [$razorpayKeyId, $amountPaise, $months, $planId, $name, $createdBy]
         );
         return self::cachedPlanId($razorpayKeyId, $amountPaise, $months) ?? $planId;
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function planById(int $id): ?array
+    {
+        $r = Db::one('SELECT * FROM "razorpay_plan" WHERE "id" = ?', [$id]);
+        return $r ? $r + ['amountPaise' => (int) $r['amountPaise'], 'months' => (int) $r['months']] : null;
+    }
+
+    /** Stops new subscriptions using a plan. */
+    public static function retirePlan(int $id): void
+    {
+        Db::run('UPDATE "razorpay_plan" SET "retiredAt" = now() WHERE "id" = ? AND "retiredAt" IS NULL', [$id]);
+    }
+
+    /** Puts a retired plan back in use; false when another plan is in use for the same price and length. */
+    public static function restorePlan(int $id): bool
+    {
+        $row = Db::one(
+            'UPDATE "razorpay_plan" p SET "retiredAt" = NULL WHERE p."id" = ? AND p."retiredAt" IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM "razorpay_plan" o WHERE o."retiredAt" IS NULL AND o."razorpayKeyId" = p."razorpayKeyId"
+                               AND o."amountPaise" = p."amountPaise" AND o."months" = p."months")
+             RETURNING "id"',
+            [$id]
+        );
+        return $row !== null;
     }
 
     /** Updates the given columns and bumps "updatedAt". */

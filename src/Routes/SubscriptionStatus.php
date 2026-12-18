@@ -31,11 +31,11 @@ use App\Services\RazorpayError;
 final class SubscriptionStatus
 {
     public const LABELS = [
-        'created' => 'Waiting for payment',
-        'authenticated' => 'Authorised',
+        'created' => 'Not paid yet',
+        'authenticated' => 'Active',
         'active' => 'Active',
-        'pending' => 'Payment retrying',
-        'halted' => 'Payments failed',
+        'pending' => 'Payment due',
+        'halted' => 'On hold – payment failed',
         'paused' => 'Paused',
         'cancelled' => 'Cancelled',
         'completed' => 'Completed',
@@ -211,13 +211,13 @@ final class SubscriptionStatus
                 $last4 = (string) ($card['last4'] ?? '');
                 return trim(($network !== '' ? "$network " : '') . 'card' . ($last4 !== '' ? " •••• $last4" : ''));
             case 'netbanking':
-                return 'Netbanking' . (!empty($p['bank']) ? ' · ' . $p['bank'] : '');
+                return 'Net banking' . (!empty($p['bank']) ? ' · ' . $p['bank'] : '');
             case 'wallet':
                 return 'Wallet' . (!empty($p['wallet']) ? ' · ' . $p['wallet'] : '');
             case 'emandate':
-                return 'Bank mandate' . (!empty($p['bank']) ? ' · ' . $p['bank'] : '');
+                return 'Bank account autopay' . (!empty($p['bank']) ? ' · ' . $p['bank'] : '');
             default:
-                return $method !== '' ? ucfirst($method) : 'Online payment';
+                return $method === 'nach' ? 'Bank account autopay' : ($method !== '' ? ucfirst($method) : 'Online payment');
         }
     }
 }
