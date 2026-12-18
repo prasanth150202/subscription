@@ -86,7 +86,8 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Start</td><td>18 Dec 02:10 UTC</td><td>1 of 12</td><td><code>pay_UDL8SuEzvdb4ho</code> ₹60</td><td>#1035</td><td><span class="tag t-ok">Pass</span> first payment</td></tr>
 <tr><td>Round 1 (charge A)</td><td>18 Dec 05:56:17 UTC</td><td>2 of 12</td><td><code>pay_UDOyYRWY6Ss6JD</code> ₹60</td><td>#1038</td><td><span class="tag t-ok">Pass</span> money taken automatically, order created</td></tr>
 <tr><td>Round 1 (charge B)</td><td>18 Dec 05:56:34 UTC</td><td>3 of 12</td><td><code>pay_UDOys9kS1MUZM4</code> ₹60</td><td>#1039</td><td><span class="tag t-ok">Pass</span> second charge 17 s later (button pressed twice); its own order, no duplicate</td></tr>
-<tr><td>Round 2</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+<tr><td>Round 2 (charge A)</td><td>18 Dec 06:08:09 UTC</td><td>4 of 12</td><td><code>pay_UDPB79VEuSNUHp</code> ₹60</td><td>#1040</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Round 2 (charge B)</td><td>18 Dec 06:08:21 UTC</td><td>5 of 12</td><td><code>pay_UDPBK1mYXRYOHu</code> ₹60</td><td>#1041</td><td><span class="tag t-ok">Pass</span> again two charges 12 s apart; each its own order</td></tr>
 <tr><td>Round 3</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
 <tr><td>Round 4</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
 </table></div>
@@ -117,6 +118,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <h2 id="orders">3. Orders</h2>
 <div class="tw"><table>
 <tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>First real order on www.hapliearth.com, 18 Dec 3:32 pm</td><td>Payment, active subscription, paid Shopify order</td><td><span class="tag t-ok">Pass</span> <code>pay_UDTB8483cWGoZR</code> ₹296.65, <code>sub_UDTAqyPgLTQmIX</code> 3 months, order HE5413 (Paid, Unfulfilled)</td></tr>
 <tr><td>Basket of 2 products, 3-month plan</td><td>One Shopify order with both products, discounted price</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Payment captured webhook arrives twice</td><td>Second one skipped, no duplicate order</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Product out of stock</td><td>Order still created, admin alerted (order #1024)</td><td><span class="tag t-ok">Pass</span></td></tr>
@@ -143,6 +145,9 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <h2 id="lookup">5. Order lookup (manage page)</h2>
 <div class="tw"><table>
 <tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>Hapliearth order names (HE5413, #HE5413, he5413, "HE 5413") with email or phone</td><td>Subscription found</td><td><span class="tag t-ok">Pass</span> after a fix (was "Enter the order number…, e.g. #1031")</td></tr>
+<tr><td>Old style #1041</td><td>Still found</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>"HE" or text with no number</td><td>Field message "e.g. HE5413"</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Order number + email in any capitals</td><td>Subscription found</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Order number + phone with spaces or +91</td><td>Subscription found</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Wrong email, or unknown order number</td><td>Same "not found" message for both (doesn't reveal which is wrong)</td><td><span class="tag t-ok">Pass</span></td></tr>

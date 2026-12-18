@@ -451,9 +451,19 @@ final class Repo
     }
 
     /** The payment whose Shopify order is "#1031". */
+    /** "#he 5413" → "HE5413": how a customer types an order name vs how Shopify stores it. */
+    public static function orderNameKey(string $name): string
+    {
+        return strtoupper((string) preg_replace('/[\s#]+/', '', $name));
+    }
+
+    /** Payment for a Shopify order name, ignoring #, spaces and capitals ("#1031", "1031", "he5413"). */
     public static function paymentByOrderName(string $orderName): ?array
     {
-        return self::payment(Db::one('SELECT * FROM "payment" WHERE "shopifyOrderName" = ? ORDER BY "id" DESC LIMIT 1', [$orderName]));
+        return self::payment(Db::one(
+            "SELECT * FROM \"payment\" WHERE upper(regexp_replace(\"shopifyOrderName\", '[[:space:]#]+', '', 'g')) = ? ORDER BY \"id\" DESC LIMIT 1",
+            [self::orderNameKey($orderName)]
+        ));
     }
 
     public static function paymentByRazorpayId(string $razorpayPaymentId): ?array

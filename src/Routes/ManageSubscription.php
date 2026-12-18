@@ -18,7 +18,7 @@ use App\Services\RazorpayError;
  *
  * GET  /api/subscriptions/manage?subscription_id=…&token=…
  * POST /api/subscriptions/cancel   {"subscription_id": "…", "token": "…", "reason": "optional text"}
- * POST /api/subscriptions/lookup   {"order": "#1031", "contact": "email or phone"}
+ * POST /api/subscriptions/lookup   {"order": "HE5413" (or #1031), "contact": "email or phone"}
  *      For customers without the link: the order number plus the email or phone used at checkout.
  *      Returns subscription_id + token (then use the calls above) and the same details as GET.
  *
@@ -43,8 +43,10 @@ final class ManageSubscription
         $contact = is_string($body['contact'] ?? null) ? trim($body['contact']) : '';
 
         $fields = [];
-        if (!preg_match('/^#?\s*(\d{1,10})$/', $order, $m)) {
-            $fields['order'] = 'Enter the order number from your confirmation email, e.g. #1031';
+        // Order names depend on the store's settings: #1031, HE5413, #HE-5413… Ignore #, spaces and capitals.
+        $orderKey = Repo::orderNameKey($order);
+        if (!preg_match('/^[A-Z0-9][A-Z0-9-]{0,29}$/', $orderKey) || !preg_match('/\d/', $orderKey)) {
+            $fields['order'] = 'Enter the order number from your confirmation email, e.g. HE5413';
         }
         $isEmail = str_contains($contact, '@');
         $digits = preg_replace('/\D+/', '', $contact);
@@ -58,7 +60,7 @@ final class ManageSubscription
 
         // One answer for every mismatch, so the form can't be used to find out which orders or emails exist.
         $notFound = static fn () => Response::json(['error' => "We couldn't find a subscription with that order number and email or phone. Check both and try again."], 404);
-        $payment = Repo::paymentByOrderName('#' . $m[1]);
+        $payment = Repo::paymentByOrderName($orderKey);
         $sub = $payment ? Repo::subscriptionById($payment['subscriptionId']) : null;
         if (!$sub) {
             $notFound();
@@ -68,7 +70,7 @@ final class ManageSubscription
             ? strcasecmp(trim((string) $sub['email']), $contact) === 0
             : substr((string) preg_replace('/\D+/', '', (string) $sub['phone']), -10) === substr((string) $digits, -10);
         if (!$matches) {
-            Logger::info('Subscription lookup did not match', ['order' => '#' . $m[1], 'by' => $isEmail ? 'email' : 'phone']);
+            Logger::info('Subscription lookup did not match', ['order' => $orderKey, 'by' => $isEmail ? 'email' : 'phone']);
             $notFound();
             return;
         }
