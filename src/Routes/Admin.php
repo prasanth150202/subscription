@@ -627,6 +627,138 @@ final class Admin
         Response::html(self::page('Cancellations', $body, 'cancellations'));
     }
 
+    private const PAYMENT_STATUSES = [
+        'captured' => ['Collected', 'good'],
+        'authorized' => ['Authorised – being collected', 'info'],
+        'created' => ['Started – not paid', 'muted'],
+        'failed' => ['Failed', 'bad'],
+        'refunded' => ['Refunded', 'warn'],
+        'refund_pending' => ['Refund pending', 'bad'],
+    ];
+
+    /** GET /admin/payments: payment tracker – money collected, every payment, upcoming charges, failing payments. */
+    public static function payments(Request $request): void
+    {
+        $show = is_string($_GET['show'] ?? null) && in_array($_GET['show'], ['collected', 'refunded', 'attention'], true) ? $_GET['show'] : null;
+        $q = trim(is_string($_GET['q'] ?? null) ? $_GET['q'] : '');
+        $list = Repo::paymentTracker();
+        $totals = Repo::paymentTotals();
+        $days = in_array((int) ($_GET["days"] ?? 35), [7, 35, 90], true) ? (int) ($_GET["days"] ?? 35) : 35;
+        $upcoming = Repo::upcomingCharges(max($days, 7));
+        $failing = Repo::failingSubscriptions();
+
+        // Needs attention: money taken but no order, refund stuck, or stuck in authorised for over an hour.
+        $attention = static fn (array $p): bool =>
+            ($p['status'] === 'captured' && !$p['shopifyOrderName'] && !$p['orderCancelledAt'])
+            || $p['status'] === 'refund_pending'
+            || ($p['status'] === 'authorized' && strtotime((string) $p['paidAt']) < time() - 3600);
+        $groupOf = static fn (array $p): string => match (true) {
+            $attention($p) => 'attention',
+            $p['razorpayRefundId'] !== null || $p['status'] === 'refunded' => 'refunded',
+            $p['status'] === 'captured' => 'collected',
+            default => 'other',
+        };
+        $counts = ['all' => count($list), 'collected' => 0, 'refunded' => 0, 'attention' => 0];
+        foreach ($list as $p) {
+            $g = $groupOf($p);
+            if (isset($counts[$g])) {
+                $counts[$g]++;
+            }
+        }
+        $dueSoon = 0;
+        $dueWeekPaise = 0;
+        foreach ($upcoming as $u) {
+            if (strtotime($u['nextChargeAt']) < time() + 7 * 86400) {
+                $dueSoon++;
+                $dueWeekPaise += (int) $u['monthlyAmountPaise'];
+            }
+        }
+
+        $rows = '';
+        foreach ($list as $p) {
+            if ($show && $groupOf($p) !== $show) {
+                continue;
+            }
+            if ($q !== '' && stripos($p['name'] . ' ' . $p['email'] . ' ' . $p['razorpayPaymentId'] . ' ' . $p['shopifyOrderName'] . ' ' . $p['razorpaySubscriptionId'], $q) === false) {
+                continue;
+            }
+            [$label, $class] = self::PAYMENT_STATUSES[$p['status']] ?? [$p['status'], 'muted'];
+            $order = match (true) {
+                (bool) $p['shopifyOrderName'] => self::e($p['shopifyOrderName']) . ($p['orderCancelledAt'] ? ' <span class="muted">(cancelled)</span>' : ''),
+                $p['status'] === 'captured' => '<span class="bad">No order yet</span>',
+                default => '<span class="muted">—</span>',
+            };
+            $refund = $p['razorpayRefundId'] ? '<span class="warn">' . self::money($p['amountPaise']) . ' refunded</span><br><span class="muted">' . self::formatDate($p['refundedAt']) . '</span>' : '';
+            $rows .= '<tr' . ($attention($p) ? ' class="attn"' : '') . '>
+                <td>' . self::formatDate($p['paidAt']) . '</td>
+                <td><a href="/admin/subscriptions/' . $p['subscriptionId'] . '">' . self::e($p['name']) . '</a><br><span class="muted">' . self::e($p['email']) . '</span></td>
+                <td class="num">' . self::money($p['amountPaise']) . '</td>
+                <td>' . $p['chargeNo'] . ($p['planMonths'] ? ' of ' . $p['planMonths'] : '') . '</td>
+                <td><span class="badge ' . $class . '">' . self::e($label) . '</span>' . ($refund ? '<br>' . $refund : '') . '</td>
+                <td>' . $order . '</td>
+                <td><code class="muted">' . self::e($p['razorpayPaymentId']) . '</code></td>
+            </tr>';
+        }
+
+        $upRows = '';
+        foreach ($upcoming as $u) {
+            $overdue = strtotime($u['nextChargeAt']) < time();
+            $upRows .= '<tr>
+                <td>' . ($overdue ? '<span class="warn">' . self::formatDate($u['nextChargeAt']) . '</span><br><span class="muted">waiting for Razorpay</span>' : self::formatDate($u['nextChargeAt'])) . '</td>
+                <td><a href="/admin/subscriptions/' . $u['id'] . '">' . self::e($u['name']) . '</a><br><span class="muted">' . self::e($u['email']) . '</span></td>
+                <td class="num">' . ($u['monthlyAmountPaise'] !== null ? self::money($u['monthlyAmountPaise']) : '—') . '</td>
+                <td>' . ($u['paid'] + 1) . ($u['planMonths'] ? ' of ' . $u['planMonths'] : '') . '</td>
+                <td>' . self::badge($u['status']) . '</td>
+            </tr>';
+        }
+
+        $failRows = '';
+        foreach ($failing as $f) {
+            $failRows .= '<tr>
+                <td><a href="/admin/subscriptions/' . $f['id'] . '">' . self::e($f['name']) . '</a><br><span class="muted">' . self::e($f['email']) . '</span></td>
+                <td class="num">' . ($f['monthlyAmountPaise'] !== null ? self::money($f['monthlyAmountPaise']) : '—') . '</td>
+                <td>' . ($f['paid'] + 1) . ($f['planMonths'] ? ' of ' . $f['planMonths'] : '') . '</td>
+                <td>' . self::badge($f['status']) . '<br><span class="muted">since ' . self::formatDate($f['updatedAt']) . '</span></td>
+                <td>' . ($f['status'] === 'pending' ? 'Razorpay is retrying. The customer was emailed.' : 'Razorpay stopped retrying. Contact the customer.') . '</td>
+            </tr>';
+        }
+
+        $tab = static function (?string $key, string $label, int $n) use ($show, $q): string {
+            $query = array_filter(['show' => $key, 'q' => $q]);
+            return '<a class="tab' . ($show === $key ? ' on' : '') . '" href="/admin/payments' . ($query ? '?' . http_build_query($query) : '') . '">' . $label . ' (' . $n . ')</a>';
+        };
+        $moneyCard = static fn (string $amount, string $label, string $class): string =>
+            '<div class="card"><div class="card-n ' . $class . '">' . $amount . '</div><div class="muted">' . $label . '</div></div>';
+
+        $body = '<h1>Payments</h1>
+            <div class="cards">'
+            . $moneyCard(self::money($totals['thisMonth'] ?? 0), 'Collected this month (' . ($totals['thisMonthCount'] ?? 0) . ')', 'good')
+            . $moneyCard(self::money($totals['collected'] ?? 0), 'Collected in all', '')
+            . $moneyCard(self::money($totals['refunded'] ?? 0), 'Refunded (' . ($totals['refundedCount'] ?? 0) . ')', 'warn')
+            . $moneyCard(self::money($dueWeekPaise), 'Due in the next 7 days (' . $dueSoon . ')', 'info')
+            . self::card('Need attention', $counts['attention'] + count($failing), $counts['attention'] + count($failing) ? 'bad' : 'muted')
+            . '</div>'
+            . ($failing ? '<section><h2>Failed monthly payments</h2>
+                <div class="table-wrap"><table><thead><tr><th>Customer</th><th class="num">Amount</th><th>Charge</th><th>Status</th><th>What happens</th></tr></thead>
+                <tbody>' . $failRows . '</tbody></table></div></section>' : '')
+            . '<section><h2>Upcoming charges</h2>
+                <div class="tabs">' . implode('', array_map(static fn (int $d): string => '<a class="tab' . ($d === $days ? ' on' : '') . '" href="/admin/payments?days=' . $d . '">Next ' . ($d === 35 ? '5 weeks' : $d . ' days') . '</a>', [7, 35, 90])) . '</div>
+                <p class="muted">Razorpay takes these automatically. Each one becomes a new Shopify order.</p>
+                <div class="table-wrap"><table><thead><tr><th>Due</th><th>Customer</th><th class="num">Amount</th><th>Charge</th><th>Status</th></tr></thead>
+                <tbody>' . ($upRows ?: '<tr><td colspan="5" class="muted">Nothing due in this period.</td></tr>') . '</tbody></table></div></section>
+            <section><h2>All payments</h2>
+              <form class="search" method="get" action="/admin/payments">' . ($show ? '<input type="hidden" name="show" value="' . self::e($show) . '">' : '') . '
+                <input name="q" value="' . self::e($q) . '" placeholder="Search name, email, order #, payment or subscription ID"><button>Search</button>'
+                . ($q !== '' ? ' <a class="btn" href="/admin/payments' . ($show ? '?show=' . $show : '') . '">Clear</a>' : '') . '</form>
+              <div class="tabs">' . $tab(null, 'All', $counts['all']) . $tab('collected', 'Collected', $counts['collected'])
+                . $tab('refunded', 'Refunded', $counts['refunded']) . $tab('attention', 'Needs attention', $counts['attention']) . '</div>
+              <div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th class="num">Amount</th><th>Charge</th><th>Status</th><th>Shopify order</th><th>Payment ID</th></tr></thead>
+              <tbody>' . ($rows ?: '<tr><td colspan="7" class="muted">No payments match.</td></tr>') . '</tbody></table></div>
+              <p class="muted">Needs attention = money collected but no order yet, a refund that failed, or a payment authorised over an hour ago and not collected. The daily check retries missing orders.</p>
+            </section>';
+        Response::html(self::page('Payments', $body, 'payments'));
+    }
+
     /** GET /admin/plans: plan options, the Razorpay plans in use or retired, create and retire. */
     public static function plans(Request $request): void
     {
@@ -969,6 +1101,7 @@ final class Admin
   .card-n { font-size: 1.6rem; font-weight: 700; }
   .tabs { display: flex; gap: .25rem; flex-wrap: wrap; margin-bottom: .75rem; }
   .tab { padding: .4rem .8rem; border-radius: 999px; text-decoration: none; color: var(--ink); background: #fff; border: 1px solid var(--line); }
+  tr.attn td { background: #fef3f2; }
   .tab.on { background: var(--ink); color: #fff; border-color: var(--ink); }
   .tab .count { opacity: .7; font-size: 12px; }
   .search { display: flex; gap: .5rem; align-items: center; margin-bottom: .75rem; flex-wrap: wrap; }
@@ -999,7 +1132,7 @@ final class Admin
   @media (max-width: 640px) { main { padding: 1rem; } .fields { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr; } }
 </style></head><body>
 <header><strong>Subscriptions admin</strong>
-  <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('plans', '/admin/plans', 'Plans') . $link('cancellations', '/admin/cancellations', 'Cancellations') . '</nav>
+  <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('payments', '/admin/payments', 'Payments') . $link('plans', '/admin/plans', 'Plans') . $link('cancellations', '/admin/cancellations', 'Cancellations') . '</nav>
   <form method="post" action="/admin/daily-check" data-confirm="Run the daily check now? It syncs every subscription with Razorpay and creates any missing Shopify orders."><button class="small">Run daily check</button></form>
 </header>
 <main>' . $body . '</main>

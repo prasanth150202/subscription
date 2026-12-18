@@ -294,6 +294,100 @@ final class Repo
         }, $rows);
     }
 
+    /**
+     * Payment tracker: every payment with its customer and which charge of the plan it was (1 of 6, 2 of 6…).
+     * @return list<array<string, mixed>>
+     */
+    public static function paymentTracker(int $limit = 1000): array
+    {
+        $rows = Db::all(
+            'SELECT p."id", p."subscriptionId", p."razorpayPaymentId", p."amountPaise", p."status", p."shopifyOrderName",
+                    p."paidAt", p."createdAt", p."razorpayRefundId", p."refundedAt", p."orderCancelledAt",
+                    s."name", s."email", s."planMonths", s."razorpaySubscriptionId", s."status" AS "subscriptionStatus",
+                    ROW_NUMBER() OVER (PARTITION BY p."subscriptionId" ORDER BY p."paidAt" NULLS LAST, p."id") AS "chargeNo"
+             FROM "payment" p JOIN "subscription" s ON s."id" = p."subscriptionId"
+             ORDER BY COALESCE(p."paidAt", p."createdAt") DESC, p."id" DESC
+             LIMIT ' . max(1, $limit)
+        );
+        return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'],
+            'subscriptionId' => (int) $r['subscriptionId'],
+            'razorpayPaymentId' => (string) $r['razorpayPaymentId'],
+            'amountPaise' => (int) $r['amountPaise'],
+            'status' => (string) $r['status'],
+            'shopifyOrderName' => $r['shopifyOrderName'],
+            'paidAt' => Db::iso($r['paidAt'] ?? $r['createdAt']),
+            'razorpayRefundId' => $r['razorpayRefundId'],
+            'refundedAt' => Db::iso($r['refundedAt']),
+            'orderCancelledAt' => Db::iso($r['orderCancelledAt']),
+            'name' => (string) $r['name'],
+            'email' => (string) $r['email'],
+            'planMonths' => $r['planMonths'] !== null ? (int) $r['planMonths'] : null,
+            'razorpaySubscriptionId' => (string) $r['razorpaySubscriptionId'],
+            'subscriptionStatus' => (string) $r['subscriptionStatus'],
+            'chargeNo' => (int) $r['chargeNo'],
+        ], $rows);
+    }
+
+    /** Money totals for the payment tracker (months in India time). */
+    public static function paymentTotals(): array
+    {
+        $r = Db::one(
+            "SELECT
+                COALESCE(SUM(\"amountPaise\") FILTER (WHERE \"status\" IN ('captured','refunded','refund_pending')), 0) AS \"collected\",
+                COALESCE(SUM(\"amountPaise\") FILTER (WHERE \"status\" IN ('captured','refunded','refund_pending')
+                    AND COALESCE(\"paidAt\",\"createdAt\") >= date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0) AS \"thisMonth\",
+                COUNT(*) FILTER (WHERE \"status\" IN ('captured','refunded','refund_pending')
+                    AND COALESCE(\"paidAt\",\"createdAt\") >= date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS \"thisMonthCount\",
+                COALESCE(SUM(\"amountPaise\") FILTER (WHERE \"razorpayRefundId\" IS NOT NULL), 0) AS \"refunded\",
+                COUNT(*) FILTER (WHERE \"razorpayRefundId\" IS NOT NULL) AS \"refundedCount\"
+             FROM \"payment\""
+        ) ?? [];
+        return array_map('intval', $r);
+    }
+
+    /**
+     * Charges Razorpay is due to take in the next $days days, with how many of the plan are already paid.
+     * @return list<array<string, mixed>>
+     */
+    public static function upcomingCharges(int $days = 30): array
+    {
+        $rows = Db::all(
+            "SELECT s.\"id\", s.\"name\", s.\"email\", s.\"planMonths\", s.\"monthlyAmountPaise\", s.\"nextChargeAt\", s.\"status\",
+                    s.\"razorpaySubscriptionId\", s.\"cancelEffectiveAt\",
+                    (SELECT COUNT(*) FROM \"payment\" p WHERE p.\"subscriptionId\" = s.\"id\" AND p.\"status\" IN ('captured','authorized','refunded','refund_pending')) AS \"paid\"
+             FROM \"subscription\" s
+             WHERE s.\"status\" IN ('active','authenticated') AND s.\"nextChargeAt\" IS NOT NULL
+               AND s.\"nextChargeAt\" < now() + make_interval(days => ?)
+             ORDER BY s.\"nextChargeAt\"",
+            [max(1, $days)]
+        );
+        return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'], 'name' => (string) $r['name'], 'email' => (string) $r['email'],
+            'planMonths' => $r['planMonths'] !== null ? (int) $r['planMonths'] : null,
+            'monthlyAmountPaise' => $r['monthlyAmountPaise'] !== null ? (int) $r['monthlyAmountPaise'] : null,
+            'nextChargeAt' => Db::iso($r['nextChargeAt']), 'status' => (string) $r['status'],
+            'razorpaySubscriptionId' => (string) $r['razorpaySubscriptionId'],
+            'cancelEffectiveAt' => Db::iso($r['cancelEffectiveAt']), 'paid' => (int) $r['paid'],
+        ], $rows);
+    }
+
+    /** Subscriptions whose last monthly payment failed (Razorpay retrying, or stopped). */
+    public static function failingSubscriptions(): array
+    {
+        $rows = Db::all(
+            "SELECT s.\"id\", s.\"name\", s.\"email\", s.\"status\", s.\"monthlyAmountPaise\", s.\"planMonths\", s.\"updatedAt\", s.\"razorpaySubscriptionId\",
+                    (SELECT COUNT(*) FROM \"payment\" p WHERE p.\"subscriptionId\" = s.\"id\" AND p.\"status\" IN ('captured','refunded','refund_pending')) AS \"paid\"
+             FROM \"subscription\" s WHERE s.\"status\" IN ('pending','halted') ORDER BY s.\"updatedAt\" DESC"
+        );
+        return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'], 'name' => (string) $r['name'], 'email' => (string) $r['email'], 'status' => (string) $r['status'],
+            'monthlyAmountPaise' => $r['monthlyAmountPaise'] !== null ? (int) $r['monthlyAmountPaise'] : null,
+            'planMonths' => $r['planMonths'] !== null ? (int) $r['planMonths'] : null,
+            'updatedAt' => Db::iso($r['updatedAt']), 'razorpaySubscriptionId' => (string) $r['razorpaySubscriptionId'], 'paid' => (int) $r['paid'],
+        ], $rows);
+    }
+
     /** Updates refund / order-cancel fields of a payment. */
     public static function updatePayment(int $id, array $fields): void
     {

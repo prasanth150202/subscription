@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subscription test record</title>
+<style>
+:root{color-scheme:light dark;--bg:#ffffff;--ink:#14110f;--mut:#5d6170;--line:#e3e5ec;--soft:#f3f4f8;--acc:#1d2bd8;--accsoft:#e7e9fd;--ok:#1d7a46;--okbg:#e4f4ea;--bad:#b42318;--badbg:#fde8e5;--warn:#9a5b00;--warnbg:#fdf0dc}
+@media (prefers-color-scheme:dark){:root{--bg:#0d0e18;--ink:#ebe9f2;--mut:#a3a7b8;--line:#262a3d;--soft:#161a2b;--acc:#8e98ff;--accsoft:#1b2150;--ok:#6fd39a;--okbg:#13301f;--bad:#ff8a7a;--badbg:#3a1712;--warn:#f2b866;--warnbg:#33240c}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:40px max(5vw,16px) 64px}
+h1{font:700 clamp(30px,5vw,44px)/1.1 Georgia,"Times New Roman",serif;margin:0 0 12px}
+h2{font:700 clamp(22px,3vw,28px)/1.2 Georgia,"Times New Roman",serif;margin:56px 0 12px;padding-top:12px;border-top:1px solid var(--line);scroll-margin-top:12px}
+h3{font-size:18px;margin:26px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+.lead{font-size:18px;color:var(--mut)}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 8px}
+nav.toc a{color:var(--acc);text-decoration:none;font-weight:600;font-size:14px;border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+nav.toc a:hover{background:var(--accsoft)}
+.box{background:var(--accsoft);border-radius:14px;padding:16px 20px;margin:20px 0}
+.box ul{margin:6px 0 0;padding-left:20px}
+.tw{overflow-x:auto;margin:12px 0 18px;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--soft);font-size:13px;color:var(--mut);font-weight:600}
+tr:last-child td{border-bottom:0}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.88em;background:var(--soft);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+pre{background:var(--soft);border-radius:12px;padding:14px 16px;overflow-x:auto;font-size:13.5px;line-height:1.5}
+pre code{background:none;padding:0}
+.flow{list-style:none;padding:0;margin:16px 0}
+.flow li{position:relative;padding:0 0 16px 46px}
+.flow li::before{content:counter(f);counter-increment:f;position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px}
+.flow li:not(:last-child)::after{content:"";position:absolute;left:15px;top:34px;bottom:2px;width:2px;background:var(--line)}
+.flow{counter-reset:f}
+.flow b{display:block}
+.flow span{color:var(--mut);font-size:15px}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 8px;margin-right:4px;white-space:nowrap}
+.t-ok{background:var(--okbg);color:var(--ok)}.t-bad{background:var(--badbg);color:var(--bad)}.t-warn{background:var(--warnbg);color:var(--warn)}.t-info{background:var(--accsoft);color:var(--acc)}
+.note{border-left:3px solid var(--warn);padding:2px 0 2px 14px;margin:14px 0}
+footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:var(--mut);font-size:14px}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+<h1>Subscription test record</h1>
+<p class="lead">Every test run on the basket subscription system: what was tested, how, and the result. All tests use Razorpay <b>test mode</b> (no real money) and the real Shopify store. Customer emails and phone numbers are left out.</p>
+
+<div class="box">
+  <b>Status on 18 Dec 2026.</b> Subscribing, paying, the result page, order creation, customer cancellation with refund, admin cancellation, order lookup and plan admin all pass.
+  <b>Still open:</b> the recurring monthly charge test (section 1), the live-site speed check, and the checkout cancel/decline flows in a real browser.
+</div>
+
+<nav class="toc" aria-label="Sections">
+  <a href="#recurring">1. Monthly charges</a><a href="#checkout">2. Checkout and result page</a><a href="#orders">3. Orders</a><a href="#cancel">4. Cancel and refund</a><a href="#lookup">5. Order lookup</a><a href="#admin">6. Admin</a><a href="#plans">7. Plans</a><a href="#speed">8. Speed</a><a href="#bugs">9. Bugs found</a><a href="#open">10. Not tested yet</a>
+</nav>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="recurring">1. Monthly charge test (in progress)</h2>
+<p><b>Question:</b> after the first payment, does Razorpay take the money automatically each month, and does each payment become a new Shopify order?</p>
+<p><b>Why not one charge per hour?</b> Razorpay has no hourly plans. The shortest billing period is weekly (a daily plan needs at least 7 days between charges). Instead, Razorpay test mode has a <b>Charge this now</b> button that takes the next payment immediately, as if the month had passed. Pressing it once an hour gives four "months" in four hours. Test cards can only be charged again within 3 days of the first payment, so the test must use a subscription paid in the last 3 days.</p>
+
+<h3>Test subscription</h3>
+<div class="tw"><table>
+<tr><th>Field</th><th>Value</th></tr>
+<tr><td>Subscription</td><td><code>sub_UDL7g0JCoXjLIX</code></td></tr>
+<tr><td>Amount</td><td>₹60 a month, 12 payments</td></tr>
+<tr><td>First payment</td><td><code>pay_UDL8SuEzvdb4ho</code>, 18 Dec 2026 02:10 UTC, order #1035</td></tr>
+<tr><td>Next scheduled charge</td><td>17 Jan 2027 (brought forward by the button)</td></tr>
+</table></div>
+
+<h3>Steps (each hour)</h3>
+<ol class="flow">
+  <li><b>Open the subscription in Razorpay</b><span>Dashboard in <b>Test mode</b> → Subscriptions → <code>sub_UDL7g0JCoXjLIX</code>.</span></li>
+  <li><b>Press "Charge this now"</b><span>Choose <b>Success</b> when it asks for the result. (A later round can choose <b>Failure</b> to test a missed payment.)</span></li>
+  <li><b>Razorpay takes the payment</b><span>It sends the <code>subscription.charged</code> event to the server.</span></li>
+  <li><b>The server records it and creates an order</b><span>One new payment row and one new Shopify order with all the basket products.</span></li>
+  <li><b>Check</b><span>Razorpay paid count goes up by 1, a new payment shows under the subscription in the admin with an order number, the customer gets a receipt email.</span></li>
+</ol>
+
+<h3>Results</h3>
+<div class="tw"><table>
+<tr><th>Round</th><th>Time</th><th>Razorpay paid count</th><th>Payment</th><th>Shopify order</th><th>Result</th></tr>
+<tr><td>Start</td><td>18 Dec 02:10 UTC</td><td>1 of 12</td><td><code>pay_UDL8SuEzvdb4ho</code> ₹60</td><td>#1035</td><td><span class="tag t-ok">Pass</span> first payment</td></tr>
+<tr><td>Hour 1</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+<tr><td>Hour 2</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+<tr><td>Hour 3</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+<tr><td>Hour 4</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+</table></div>
+<p class="note">Each successful round creates a real Shopify order (₹60, test payment). When the test is done, these orders can be cancelled from Shopify, or the subscription cancelled with refund from the admin.</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="checkout">2. Checkout and result page</h2>
+<p>The page customers land on after paying (<code>/pages/subscriptioncheckout</code>). Tested with real test-mode subscriptions on the local server.</p>
+<div class="tw"><table>
+<tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>Valid payment signature</td><td>Success page</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Wrong signature, but the payment is really paid (<code>pay_UDL8SuEzvdb4ho</code>)</td><td>Success page (server checks with Razorpay)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>No signature, payment paid</td><td>Success page</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Error fields sent, but the payment is paid</td><td>Success page</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Paid payment sent with another subscription's ID</td><td>Failed page</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Refunded payment</td><td>Failed page</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>No payment ID</td><td>Failed page ("payment not finished")</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Same payment sent many times</td><td>Still one payment and one order (#1035)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Order created before the customer is sent to the page</td><td>Page shows "Order confirmed" with the order number, not "order not created"</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Status link with and without payment ID, old-style link</td><td>Order confirmed</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Status link with a wrong token</td><td>Refused (403)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Payment ID from another subscription in the status link</td><td>Ignored; shows this subscription's own payment</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Status answers not cached by the browser</td><td><code>Cache-Control: no-store</code></td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Customer wording</td><td>No technical words (Razorpay, webhook, IDs); script still runs</td><td><span class="tag t-ok">Pass</span> (code check; not yet seen in a browser)</td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="orders">3. Orders</h2>
+<div class="tw"><table>
+<tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>Basket of 2 products, 3-month plan</td><td>One Shopify order with both products, discounted price</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Payment captured webhook arrives twice</td><td>Second one skipped, no duplicate order</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Product out of stock</td><td>Order still created, admin alerted (order #1024)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Customer whose phone number is already on another customer</td><td>Order created; phone kept in the customer note (order #1028)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Same customer orders again</td><td>Found by email, no duplicate customer</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Daily check (run by hand)</td><td>Creates orders missed earlier (#1024, #1028)</td><td><span class="tag t-ok">Pass</span> (one harmless Razorpay "too many requests" message)</td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="cancel">4. Cancel and refund</h2>
+<div class="tw"><table>
+<tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>Customer cancels, box not shipped yet (#1025, #1026)</td><td>Shopify order cancelled and restocked, full refund (₹210 <code>rfnd_UDIdLtfpQrGd0K</code>, ₹280 <code>rfnd_UDIdTirLkKRf3v</code>)</td><td><span class="tag t-ok">Pass</span> checked in Shopify and Razorpay</td></tr>
+<tr><td>Cancel with no unshipped box (<code>sub_UChZXRPffLWCGF</code>)</td><td>Ends after the paid month (16 Jan 2027), no refund</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Cancel in the final month</td><td>Request saved; Razorpay ends it anyway</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Cancel a subscription that was never paid</td><td>Ends straight away</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Manage link with a wrong token</td><td>Refused (403)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Reason box with HTML in it</td><td>HTML removed</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Request from the store website (CORS)</td><td>Allowed</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Old webhook arrives after a cancel</td><td>Subscription stays cancelled</td><td><span class="tag t-ok">Pass</span> (after a fix, see section 9)</td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="lookup">5. Order lookup (manage page)</h2>
+<div class="tw"><table>
+<tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>Order number + email in any capitals</td><td>Subscription found</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Order number + phone with spaces or +91</td><td>Subscription found</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Wrong email, or unknown order number</td><td>Same "not found" message for both (doesn't reveal which is wrong)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Empty or badly typed fields</td><td>Clear message under each field</td><td><span class="tag t-ok">Pass</span></td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="admin">6. Admin</h2>
+<div class="tw"><table>
+<tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>All admin pages open</td><td>Page loads</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Cancel from the admin</td><td>Works (was blocked as "cross-site" before the fix)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Form sent from another website</td><td>Blocked (403)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Admin "cancel at end of month"</td><td>Doesn't refund</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Payments page (tracker)</td><td>35 payments, ₹27,366.77 collected, ₹1,305 refunded (9); charge numbers (1 of 12, 1 of 6…), refunds and cancelled orders shown; tabs, search by order number and 7-day / 5-week / 90-day upcoming lists work</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Cancellations page</td><td>9 cancellations, ₹800 refunded across 4 orders, reasons listed</td><td><span class="tag t-ok">Pass</span></td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="plans">7. Plans</h2>
+<div class="tw"><table>
+<tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>Create ₹123.45 × 3 months</td><td>Plan made in Razorpay (<code>plan_UDLbHTJsMoZmlL</code>)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Create the same price again</td><td>Refused: already in use</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Bad price, unknown plan</td><td>Clear error</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Retire</td><td>New baskets at that price stop using it</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Create after retiring</td><td>New plan made (<code>plan_UDLbwcyA5IzeTJ</code>)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Restore while another plan holds the price</td><td>Refused</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Retire the new one, restore the old</td><td>Old plan back in use</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Automatic plan for a basket, two at the same time</td><td>First one kept</td><td><span class="tag t-ok">Pass</span></td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="speed">8. Speed</h2>
+<div class="tw"><table>
+<tr><th>Test</th><th>Before</th><th>After</th><th>Result</th></tr>
+<tr><td>Result page status answer (local server)</td><td>About 2 s</td><td>About 0.22 s after the first call</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Live site (Hostinger)</td><td>Health 1.3 s, status 2 s</td><td>Not measured since the speed changes were pushed</td><td><span class="tag t-warn">Open</span></td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="bugs">9. Bugs found by testing and fixed</h2>
+<div class="tw"><table>
+<tr><th>Bug</th><th>Fix</th></tr>
+<tr><td>Admin cancel blocked as "cross-site request"</td><td>Browsers now send where the form came from; the server checks that.</td></tr>
+<tr><td>Cancelling left the unshipped order in Shopify</td><td>Cancel now cancels the order and refunds it if it hasn't shipped.</td></tr>
+<tr><td>Result page said "order not created"</td><td>The order is created before the customer is sent to the page, with a loader while waiting.</td></tr>
+<tr><td>No order when the phone number belonged to another customer</td><td>Order is created; the phone goes in the customer note.</td></tr>
+<tr><td>A new customer was sometimes not found by email</td><td>Exact email lookup instead of search.</td></tr>
+<tr><td>A late webhook turned a cancelled subscription back to active</td><td>Ended subscriptions can't be revived by old messages.</td></tr>
+<tr><td>Result page showed another subscription's payment method</td><td>The payment must belong to the subscription.</td></tr>
+<tr><td>Result page slow (2 s)</td><td>Reused database connection and one query.</td></tr>
+</table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="open">10. Not tested yet</h2>
+<ul>
+  <li>Monthly charges (section 1), including a <b>failed</b> monthly payment and the retry emails.</li>
+  <li>Payment that is first "authorised" and captured later, with a fresh payment.</li>
+  <li>Closing or declining the payment window, in a real browser.</li>
+  <li>A customer cancelling from the live manage page, end to end.</li>
+  <li>Live-site speed after pushing.</li>
+  <li>A real (live mode) payment before launch.</li>
+</ul>
+
+<footer>Updated 18 Dec 2026. Related: <a href="subscription-flows.html">Subscription flows and scenarios</a>.</footer>
+</div>
+</body>
+</html>

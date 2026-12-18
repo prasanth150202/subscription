@@ -214,6 +214,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
   </ul>
 </td></tr>
 <tr><td><b>New subscription</b></td><td>Build a basket for a customer and get a payment link</td></tr>
+<tr><td><b>Payments</b></td><td>Payment tracker. Cards: collected this month, collected in all, refunded, due in the next 7 days, need attention. <b>Failed monthly payments</b> (Razorpay retrying or stopped). <b>Upcoming charges</b> for the next 7 days, 5 weeks or 90 days. <b>All payments</b> with date, customer, amount, which charge it was (e.g. 2 of 6), status, Shopify order and refund; tabs for Collected, Refunded and Needs attention (money taken but no order, failed refund, or authorised but not collected after an hour), plus search.</td></tr>
 <tr><td><b>Plans</b></td><td>Plan options and all Razorpay plans. <b>Create plan</b> makes a plan in Razorpay for a monthly price and length; baskets at that price then use it. <b>Retire</b> stops new subscriptions using a plan (Razorpay plans can&#39;t be deleted or edited); subscriptions already on it keep being charged. <b>Restore</b> brings a retired plan back if no other plan holds that price and length.</td></tr>
 <tr><td><b>Cancellations</b></td><td>Every cancellation: when, customer, plan, by customer or admin, reason, outcome (ends on, or cancelled immediately), order cancelled and refund ID. Totals for refunds and "ending after this month", plus a "Why customers cancel" summary.</td></tr>
 </tbody></table></div>
@@ -285,7 +286,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
   <li><b>Daily check</b><span>Schedule <code>php bin/daily-check.php</code> once a day (Hostinger cron), or run it from the admin.</span></li>
 </ol>
 
-<footer>Subscription app (PHP) · Razorpay subscriptions + Shopify. Updated 18 December 2026.</footer>
+<footer>Subscription app (PHP) · Razorpay subscriptions + Shopify. Updated 18 December 2026. Tests: <a href="test-report.html">Subscription test record</a>.</footer>
 </div>
 </body>
 </html>
