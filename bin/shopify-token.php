@@ -39,6 +39,12 @@ try {
     exit(1);
 }
 
+$mode = App\Services\ShopifyToken::details()['mode'];
+echo $mode === 'connected' ? "Method: connected (expiring token + refresh token, kept in the database)\n" : "Method: client credentials\n";
+if ($info['expiresAt'] === null) {
+    echo "The token does not expire.\n";
+    exit(0);
+}
 $left = $info['expiresAt'] - time();
 printf(
     "Expires: %s UTC (in %dh %02dm); renewed automatically about 5 minutes before.\nScopes: %s\n",

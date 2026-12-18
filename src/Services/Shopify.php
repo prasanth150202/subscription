@@ -279,6 +279,17 @@ final class Shopify
         return number_format($paise / 100, 2, '.', '');
     }
 
+    /** Store name and the scopes this token really has: a quick check that the connection works. */
+    public static function checkConnection(): array
+    {
+        $data = self::graphql('query Check { shop { name myshopifyDomain } currentAppInstallation { accessScopes { handle } } }', []);
+        return [
+            'name' => (string) ($data['shop']['name'] ?? ''),
+            'domain' => (string) ($data['shop']['myshopifyDomain'] ?? ''),
+            'scopes' => array_map(static fn (array $s): string => (string) $s['handle'], $data['currentAppInstallation']['accessScopes'] ?? []),
+        ];
+    }
+
     private static function graphql(string $query, array $variables): array
     {
         $token = ShopifyToken::get();

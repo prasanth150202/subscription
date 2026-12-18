@@ -20,6 +20,7 @@ use App\Services\Plans;
 use App\Services\Razorpay;
 use App\Services\RazorpayError;
 use App\Services\Shopify;
+use App\Services\ShopifyToken;
 
 /**
  * /admin pages, behind HTTP Basic auth.
@@ -759,6 +760,127 @@ final class Admin
         Response::html(self::page('Payments', $body, 'payments'));
     }
 
+    /** GET /admin/shopify: how the app gets its Shopify token, a live check, and the Connect button. */
+    public static function shopify(Request $request): void
+    {
+        $d = ShopifyToken::details();
+        $check = null;
+        $checkError = null;
+        try {
+            $check = Shopify::checkConnection();
+        } catch (\Throwable $error) {
+            $checkError = $error->getMessage();
+        }
+        $d = ShopifyToken::details(); // the check may have renewed the token
+        $when = static function (?int $t): string {
+            if ($t === null) {
+                return '<span class="muted">—</span>';
+            }
+            $left = $t - time();
+            $in = $left <= 0 ? 'expired' : ($left >= 86400 ? 'in ' . intdiv($left, 86400) . ' days' : 'in ' . intdiv($left, 3600) . 'h ' . intdiv($left % 3600, 60) . 'm');
+            return self::formatDate(gmdate('c', $t)) . ' <span class="muted">(' . $in . ')</span>';
+        };
+        $mode = [
+            'connected' => 'Connected (expiring token, renewed automatically with the refresh token)',
+            'client_credentials' => 'Client credentials (24-hour token; only works when the app and the store are in the same organization)',
+            'fixed' => 'Fixed token from SHOPIFY_ADMIN_TOKEN',
+        ][$d['mode']];
+        $status = $check
+            ? '<span class="badge good">Working</span> ' . self::e($check['name']) . ' <span class="muted">(' . self::e($check['domain']) . ')</span>'
+            : '<span class="badge bad">Not working</span><br><span class="bad">' . self::e($checkError) . '</span>';
+        $scopes = $check ? implode(', ', $check['scopes']) : $d['scope'];
+        $missing = $check ? array_diff(['read_products', 'write_customers', 'write_orders'], self::impliedScopes($check['scopes'])) : [];
+
+        $rows = '<dt>Status</dt><dd>' . $status . '</dd>
+            <dt>Store</dt><dd><code>' . self::e(Config::str('SHOPIFY_STORE_DOMAIN')) . '</code></dd>
+            <dt>Method</dt><dd>' . self::e($mode) . '</dd>
+            <dt>Scopes</dt><dd>' . ($scopes !== '' ? self::e($scopes) : '<span class="muted">—</span>')
+                . ($missing ? '<br><span class="bad">Missing: ' . self::e(implode(', ', $missing)) . '</span>' : '') . '</dd>';
+        if ($d['mode'] !== 'fixed') {
+            $rows .= '<dt>Access token expires</dt><dd>' . $when($d['expiresAt']) . '</dd>';
+        }
+        if ($d['mode'] === 'connected') {
+            $rows .= '<dt>Refresh token expires</dt><dd>' . $when($d['refreshExpiresAt']) . '<br><span class="muted">Moves forward every time the token is renewed (about every hour while the shop is in use).</span></dd>
+                <dt>Connected</dt><dd>' . self::formatDate($d['connectedAt']) . '</dd>
+                <dt>Last renewed</dt><dd>' . self::formatDate($d['updatedAt']) . '</dd>';
+        }
+        $canConnect = ShopifyToken::usesClientCredentials();
+        $body = self::flash() . '<h1>Shopify connection</h1>
+            <section><dl>' . $rows . '</dl>
+              <div class="actions">' . ($canConnect
+                ? '<a class="btn' . ($check ? '' : ' primary') . '" href="/admin/shopify/connect">' . ($d['mode'] === 'connected' ? 'Reconnect Shopify' : 'Connect Shopify') . '</a>'
+                : '<span class="muted">Set SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET to connect.</span>') . '</div>
+            </section>
+            <section><h2>Connecting (one time)</h2>
+              <ol>
+                <li>In the Shopify Dev Dashboard, open the app → <b>Versions</b> → new version. Under <b>Redirect URLs</b> add<br><code>' . self::e(ShopifyToken::redirectUri()) . '</code><br>
+                    Scopes: <code>' . self::e(str_replace(',', ', ', ShopifyToken::SCOPES)) . '</code>. Keep <b>Protected customer data</b> (Name, Email, Phone, Address). Release the version.</li>
+                <li>Open this page on the live site (<code>' . self::e(Config::str('APP_URL')) . '/admin/shopify</code>) and click <b>Connect Shopify</b>.</li>
+                <li>Approve the app on the Shopify page (log in to the store if asked). You come back here with “Connected”.</li>
+              </ol>
+              <p class="muted">The tokens are kept in the database, so the live site and local copies share them. Never paste them anywhere.
+                If the refresh token ever expires (no Shopify use for 90 days) or the client secret is rotated, click Connect again; the admin gets an email when that is needed.</p>
+            </section>';
+        Response::html(self::page('Shopify', $body, 'shopify'));
+    }
+
+    /** GET /admin/shopify/connect: send the admin to Shopify's approval page. */
+    public static function shopifyConnect(Request $request): void
+    {
+        if (!ShopifyToken::usesClientCredentials()) {
+            Response::redirect('/admin/shopify?err=' . rawurlencode('Set SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET first.'));
+            return;
+        }
+        $state = bin2hex(random_bytes(16));
+        setcookie('shopify_oauth_state', $state, [
+            'expires' => time() + 900, 'path' => '/admin/shopify', 'secure' => str_starts_with(Config::str('APP_URL'), 'https://'),
+            'httponly' => true, 'samesite' => 'Lax',
+        ]);
+        Response::redirect(ShopifyToken::authorizeUrl($state), 302);
+    }
+
+    /** GET /admin/shopify/callback: Shopify sends the admin back here with a one-time code. */
+    public static function shopifyCallback(Request $request): void
+    {
+        $query = array_filter($_GET, 'is_string');
+        $state = $_COOKIE['shopify_oauth_state'] ?? '';
+        setcookie('shopify_oauth_state', '', ['expires' => 1, 'path' => '/admin/shopify']);
+        $fail = static fn (string $why) => Response::redirect('/admin/shopify?err=' . rawurlencode($why));
+        if (!is_string($state) || $state === '' || !hash_equals($state, (string) ($query['state'] ?? ''))) {
+            $fail('This approval did not start from this page (or took over 15 minutes). Click Connect Shopify again.');
+            return;
+        }
+        if (!ShopifyToken::validCallback($query)) {
+            $fail('Shopify\'s answer could not be verified (wrong store, old link, or the client secret in .env doesn\'t match the app).');
+            return;
+        }
+        if (($query['code'] ?? '') === '') {
+            $fail('Shopify did not send an approval code.');
+            return;
+        }
+        try {
+            $saved = ShopifyToken::connect($query['code']);
+        } catch (\Throwable $error) {
+            Logger::error('Shopify connect failed', ['err' => $error]);
+            $fail('Shopify refused the approval: ' . $error->getMessage());
+            return;
+        }
+        Response::redirect('/admin/shopify?msg=' . rawurlencode('Connected to Shopify. Scopes: ' . ($saved['scope'] ?: 'as configured on the app')
+            . ($saved['refreshExpiresAt'] ? '. The token renews itself automatically.' : '. Shopify sent no refresh token, so this token does not expire.')));
+    }
+
+    /** write_x includes read_x. */
+    private static function impliedScopes(array $scopes): array
+    {
+        $all = $scopes;
+        foreach ($scopes as $scope) {
+            if (str_starts_with($scope, 'write_')) {
+                $all[] = 'read_' . substr($scope, 6);
+            }
+        }
+        return array_unique($all);
+    }
+
     /** GET /admin/plans: plan options, the Razorpay plans in use or retired, create and retire. */
     public static function plans(Request $request): void
     {
@@ -1110,7 +1232,7 @@ final class Admin
   input.qty { width: 5rem; }
   button, .btn { font: inherit; cursor: pointer; padding: .45rem .9rem; border-radius: 8px; border: 1px solid #d0d5dd; background: #fff; color: var(--ink); text-decoration: none; display: inline-block; }
   button:hover, .btn:hover { background: var(--bg); }
-  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.primary, a.btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
   button.danger { color: var(--bad); border-color: #fda29b; }
   .small { padding: .2rem .6rem; font-size: 13px; }
   form { display: inline; }
@@ -1132,7 +1254,7 @@ final class Admin
   @media (max-width: 640px) { main { padding: 1rem; } .fields { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr; } }
 </style></head><body>
 <header><strong>Subscriptions admin</strong>
-  <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('payments', '/admin/payments', 'Payments') . $link('plans', '/admin/plans', 'Plans') . $link('cancellations', '/admin/cancellations', 'Cancellations') . '</nav>
+  <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('payments', '/admin/payments', 'Payments') . $link('plans', '/admin/plans', 'Plans') . $link('cancellations', '/admin/cancellations', 'Cancellations') . $link('shopify', '/admin/shopify', 'Shopify') . '</nav>
   <form method="post" action="/admin/daily-check" data-confirm="Run the daily check now? It syncs every subscription with Razorpay and creates any missing Shopify orders."><button class="small">Run daily check</button></form>
 </header>
 <main>' . $body . '</main>

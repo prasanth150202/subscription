@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Config;
+use App\Db;
 use App\Logger;
 
 /**
  * The Shopify Admin API access token.
  *
- * With SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET set, the token comes from Shopify's client credentials
- * grant (Dev Dashboard apps). Those tokens expire after 24 hours, so this class caches the token in a file
- * and fetches a new one shortly before it expires, or straight away when Shopify rejects it.
- * Without them, the fixed SHOPIFY_ADMIN_TOKEN is used.
+ * Three ways to get it, in this order:
+ * 1. Connected: an admin approved the app once at /admin/shopify (OAuth, expiring offline token). The access
+ *    token lasts about 1 hour and the refresh token 90 days; both are kept in the database (shared by every
+ *    server) and renewed here automatically. Needed for apps created from 1 Dec 2026 on stores outside the
+ *    app's organization, where the client credentials grant answers "shop_not_permitted".
+ * 2. Client credentials (SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET, app and store in the same organization):
+ *    24-hour tokens cached in a file and fetched again shortly before they expire.
+ * 3. Without a client ID: the fixed SHOPIFY_ADMIN_TOKEN.
  */
 final class ShopifyToken
 {
@@ -36,6 +41,17 @@ final class ShopifyToken
     {
         if (!self::usesClientCredentials()) {
             return Config::str('SHOPIFY_ADMIN_TOKEN');
+        }
+        if ((self::$memory['mode'] ?? null) === 'connected' && self::usable(self::$memory, $rejected)) {
+            return self::$memory['token'];
+        }
+        $connected = self::connection();
+        if ($connected !== null) {
+            if (self::usable($connected, $rejected)) {
+                self::$memory = $connected;
+                return $connected['token'];
+            }
+            return self::renewConnected($rejected);
         }
 
         $cached = self::$memory ?? self::readCache();
@@ -77,7 +93,7 @@ final class ShopifyToken
      */
     public static function refresh(): array
     {
-        $current = self::readCache();
+        $current = self::connection() ?? self::readCache();
         self::$memory = null;
         self::get($current['token'] ?? '');
         return ['expiresAt' => self::$memory['expiresAt'], 'scope' => self::$memory['scope']];
@@ -86,19 +102,215 @@ final class ShopifyToken
     /** @return array{expiresAt: int, scope: string}|null What is cached now, without the token. */
     public static function status(): ?array
     {
-        $cached = self::readCache();
+        $cached = self::connection() ?? self::readCache();
         return $cached ? ['expiresAt' => $cached['expiresAt'], 'scope' => $cached['scope']] : null;
     }
 
     private static function usable(?array $cached, ?string $rejected): bool
     {
         return $cached !== null
-            && $cached['expiresAt'] - self::RENEW_MARGIN > time()
+            && ($cached['expiresAt'] === null || $cached['expiresAt'] - self::RENEW_MARGIN > time())
             && ($rejected === null || !hash_equals($cached['token'], $rejected));
     }
 
     /** @return array{token: string, expiresAt: int, scope: string} */
     private static function fetch(): array
+    {
+        try {
+            $body = self::tokenRequest(['grant_type' => 'client_credentials']);
+        } catch (ShopifyError $error) {
+            if (str_contains($error->getMessage(), 'shop_not_permitted')) {
+                throw new ShopifyError($error->getMessage() . ' The app and the store are in different organizations: connect the store once at '
+                    . Config::str('APP_URL') . '/admin/shopify');
+            }
+            throw $error;
+        }
+        $expiresIn = (int) ($body['expires_in'] ?? 0);
+        $fresh = [
+            'token' => (string) $body['access_token'],
+            // No expiry given: assume the documented 24 hours.
+            'expiresAt' => time() + ($expiresIn > 0 ? $expiresIn : 86400),
+            'scope' => (string) ($body['scope'] ?? ''),
+        ];
+        Logger::info('Fetched a new Shopify access token', [
+            'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $fresh['expiresAt']),
+            'scope' => $fresh['scope'],
+        ]);
+        return $fresh;
+    }
+
+    // ------------------------------------------------------------------ connected (OAuth, expiring tokens)
+
+    public const SCOPES = 'read_products,write_customers,write_orders';
+
+    public static function redirectUri(): string
+    {
+        return Config::str('APP_URL') . '/admin/shopify/callback';
+    }
+
+    /** Shopify's approval page for this app and store. */
+    public static function authorizeUrl(string $state): string
+    {
+        return 'https://' . Config::str('SHOPIFY_STORE_DOMAIN') . '/admin/oauth/authorize?' . http_build_query([
+            'client_id' => Config::str('SHOPIFY_CLIENT_ID'),
+            'scope' => self::SCOPES,
+            'redirect_uri' => self::redirectUri(),
+            'state' => $state,
+        ]);
+    }
+
+    /** Checks the hmac Shopify adds to the callback (signed with the client secret). */
+    public static function validCallback(array $query): bool
+    {
+        $hmac = $query['hmac'] ?? null;
+        if (!is_string($hmac) || $hmac === '' || ($query['shop'] ?? null) !== Config::str('SHOPIFY_STORE_DOMAIN')) {
+            return false;
+        }
+        $params = array_filter($query, static fn ($v, $k) => $k !== 'hmac' && $k !== 'signature' && is_string($v), ARRAY_FILTER_USE_BOTH);
+        ksort($params);
+        $message = implode('&', array_map(static fn ($k, $v) => "$k=$v", array_keys($params), $params));
+        $expected = hash_hmac('sha256', $message, Config::str('SHOPIFY_CLIENT_SECRET'));
+        $fresh = abs(time() - (int) ($query['timestamp'] ?? 0)) < 86400;
+        return $fresh && hash_equals($expected, strtolower($hmac));
+    }
+
+    /**
+     * Swaps the one-time code from the approval for an expiring access token + refresh token and saves them.
+     * @return array{scope: string, expiresAt: ?int, refreshExpiresAt: ?int}
+     */
+    public static function connect(string $code): array
+    {
+        $body = self::tokenRequest(['code' => $code, 'expiring' => '1']);
+        $saved = self::saveConnection($body);
+        Logger::info('Connected Shopify with an expiring offline token', [
+            'scope' => $saved['scope'],
+            'expiresAt' => $saved['expiresAt'] ? gmdate('Y-m-d\TH:i:s\Z', $saved['expiresAt']) : null,
+            'hasRefreshToken' => $saved['refreshExpiresAt'] !== null,
+        ]);
+        return $saved;
+    }
+
+    /**
+     * What the admin page shows. No tokens in it.
+     * @return array{mode: string, scope: string, expiresAt: ?int, refreshExpiresAt: ?int, connectedAt: ?string, updatedAt: ?string}
+     */
+    public static function details(): array
+    {
+        if (!self::usesClientCredentials()) {
+            return ['mode' => 'fixed', 'scope' => '', 'expiresAt' => null, 'refreshExpiresAt' => null, 'connectedAt' => null, 'updatedAt' => null];
+        }
+        $row = self::connection();
+        if ($row !== null) {
+            return ['mode' => 'connected'] + array_intersect_key($row, array_flip(['scope', 'expiresAt', 'refreshExpiresAt', 'connectedAt', 'updatedAt']));
+        }
+        $cached = self::readCache();
+        return ['mode' => 'client_credentials', 'scope' => $cached['scope'] ?? '', 'expiresAt' => $cached['expiresAt'] ?? null,
+            'refreshExpiresAt' => null, 'connectedAt' => null, 'updatedAt' => null];
+    }
+
+    /** The saved connection for this store and app, or null. */
+    private static function connection(bool $forUpdate = false): ?array
+    {
+        $row = Db::one(
+            'SELECT * FROM "shopify_token" WHERE "shop" = ? AND "clientId" = ?' . ($forUpdate ? ' FOR UPDATE' : ''),
+            [Config::str('SHOPIFY_STORE_DOMAIN'), Config::str('SHOPIFY_CLIENT_ID')]
+        );
+        if ($row === null) {
+            return null;
+        }
+        $time = static fn (?string $t): ?int => $t === null ? null : (new \DateTimeImmutable($t))->getTimestamp();
+        return [
+            'mode' => 'connected',
+            'token' => (string) $row['accessToken'],
+            'expiresAt' => $time($row['accessExpiresAt']),
+            'refreshToken' => $row['refreshToken'],
+            'refreshExpiresAt' => $time($row['refreshExpiresAt']),
+            'scope' => (string) $row['scope'],
+            'connectedAt' => Db::iso($row['connectedAt']),
+            'updatedAt' => Db::iso($row['updatedAt']),
+        ];
+    }
+
+    /** Renews the connected token with the refresh token. One server at a time (row lock). */
+    private static function renewConnected(?string $rejected): string
+    {
+        return Db::transaction(static function () use ($rejected): string {
+            $row = self::connection(true);
+            if ($row === null) {
+                throw new ShopifyError('The Shopify connection was removed. Connect again at ' . Config::str('APP_URL') . '/admin/shopify');
+            }
+            if (self::usable($row, $rejected)) {
+                self::$memory = $row; // another server renewed it while we waited
+                return $row['token'];
+            }
+            if (!$row['refreshToken'] || ($row['refreshExpiresAt'] !== null && $row['refreshExpiresAt'] <= time())) {
+                self::alertOnce('The Shopify connection has expired');
+                throw new ShopifyError('The Shopify connection has expired. Connect again at ' . Config::str('APP_URL') . '/admin/shopify');
+            }
+            $params = ['grant_type' => 'refresh_token', 'refresh_token' => $row['refreshToken']];
+            try {
+                $body = self::tokenRequest($params);
+            } catch (ShopifyError $error) {
+                // A timeout or 5xx can be retried with the same refresh token (Shopify returns the same new pair).
+                if (!preg_match('/HTTP (0|5\d\d)\b|request failed/', $error->getMessage())) {
+                    self::alertOnce('Shopify token renewal failed: ' . $error->getMessage());
+                    throw new ShopifyError($error->getMessage() . '. Connect again at ' . Config::str('APP_URL') . '/admin/shopify');
+                }
+                sleep(1);
+                $body = self::tokenRequest($params);
+            }
+            self::saveConnection($body, $row['refreshToken'], $row['refreshExpiresAt']);
+            $fresh = self::connection();
+            self::$memory = $fresh;
+            Logger::info('Renewed the Shopify access token', ['expiresAt' => $fresh['expiresAt'] ? gmdate('Y-m-d\TH:i:s\Z', $fresh['expiresAt']) : null]);
+            return $fresh['token'];
+        });
+    }
+
+    /** @return array{scope: string, expiresAt: ?int, refreshExpiresAt: ?int} */
+    private static function saveConnection(array $body, ?string $oldRefresh = null, ?int $oldRefreshExpiresAt = null): array
+    {
+        $expiresIn = (int) ($body['expires_in'] ?? 0);
+        $refresh = is_string($body['refresh_token'] ?? null) && $body['refresh_token'] !== '' ? $body['refresh_token'] : $oldRefresh;
+        $refreshIn = (int) ($body['refresh_token_expires_in'] ?? 0);
+        $expiresAt = $expiresIn > 0 ? time() + $expiresIn : null;
+        $refreshExpiresAt = $refreshIn > 0 ? time() + $refreshIn : ($refresh === $oldRefresh ? $oldRefreshExpiresAt : null);
+        Db::run(
+            'INSERT INTO "shopify_token" ("shop", "clientId", "accessToken", "accessExpiresAt", "refreshToken", "refreshExpiresAt", "scope")
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT ("shop", "clientId") DO UPDATE SET "accessToken" = EXCLUDED."accessToken", "accessExpiresAt" = EXCLUDED."accessExpiresAt",
+                "refreshToken" = EXCLUDED."refreshToken", "refreshExpiresAt" = EXCLUDED."refreshExpiresAt",
+                "scope" = CASE WHEN EXCLUDED."scope" = \'\' THEN "shopify_token"."scope" ELSE EXCLUDED."scope" END,
+                "connectedAt" = CASE WHEN ? THEN now() ELSE "shopify_token"."connectedAt" END, "updatedAt" = now()',
+            [Config::str('SHOPIFY_STORE_DOMAIN'), Config::str('SHOPIFY_CLIENT_ID'), (string) $body['access_token'],
+                Db::fromUnix($expiresAt), $refresh, Db::fromUnix($refreshExpiresAt), (string) ($body['scope'] ?? ''),
+                $oldRefresh === null ? 'true' : 'false']
+        );
+        self::$memory = null;
+        return ['scope' => (string) ($body['scope'] ?? ''), 'expiresAt' => $expiresAt, 'refreshExpiresAt' => $refreshExpiresAt];
+    }
+
+    /** Emails the admin, at most once every 6 hours, so a broken connection is noticed. */
+    private static function alertOnce(string $message): void
+    {
+        $file = dirname(self::cacheFile()) . '/shopify-alert.txt';
+        if (is_file($file) && filemtime($file) > time() - 6 * 3600) {
+            return;
+        }
+        @file_put_contents($file, gmdate('c'));
+        try {
+            Email::sendAdminAlert('Shopify connection needs attention', $message
+                . "\n\nOrders can't be created until this is fixed. Open " . Config::str('APP_URL') . '/admin/shopify and click Connect Shopify.');
+        } catch (\Throwable $error) {
+            Logger::error('Could not send the Shopify alert', ['err' => $error]);
+        }
+    }
+
+    /**
+     * POSTs to Shopify's token endpoint with the client ID and secret added.
+     * @return array<string, mixed> The JSON answer, with a non-empty access_token.
+     */
+    private static function tokenRequest(array $params): array
     {
         $url = 'https://' . Config::str('SHOPIFY_STORE_DOMAIN') . '/admin/oauth/access_token';
         $curl = curl_init($url);
@@ -106,8 +318,7 @@ final class ShopifyToken
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
-            CURLOPT_POSTFIELDS => http_build_query([
-                'grant_type' => 'client_credentials',
+            CURLOPT_POSTFIELDS => http_build_query($params + [
                 'client_id' => Config::str('SHOPIFY_CLIENT_ID'),
                 'client_secret' => Config::str('SHOPIFY_CLIENT_SECRET'),
             ]),
@@ -131,19 +342,7 @@ final class ShopifyToken
                 : substr(trim(strip_tags((string) $response)), 0, 200);
             throw new ShopifyError("Shopify token request returned HTTP $status: $detail");
         }
-
-        $expiresIn = (int) ($body['expires_in'] ?? 0);
-        $fresh = [
-            'token' => $token,
-            // No expiry given: assume the documented 24 hours.
-            'expiresAt' => time() + ($expiresIn > 0 ? $expiresIn : 86400),
-            'scope' => (string) ($body['scope'] ?? ''),
-        ];
-        Logger::info('Fetched a new Shopify access token', [
-            'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $fresh['expiresAt']),
-            'scope' => $fresh['scope'],
-        ]);
-        return $fresh;
+        return $body;
     }
 
     /** @return array{token: string, expiresAt: int, scope: string}|null */

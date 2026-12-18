@@ -68,7 +68,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Subscription</td><td><code>sub_UDL7g0JCoXjLIX</code></td></tr>
 <tr><td>Amount</td><td>₹60 a month, 12 payments</td></tr>
 <tr><td>First payment</td><td><code>pay_UDL8SuEzvdb4ho</code>, 18 Dec 2026 02:10 UTC, order #1035</td></tr>
-<tr><td>Next scheduled charge</td><td>17 Jan 2027 (brought forward by the button)</td></tr>
+<tr><td>Next scheduled charge</td><td>Was 17 Jan 2027; after round 1 it moved to 17 Mar 2027 (each early charge uses up one month)</td></tr>
 </table></div>
 
 <h3>Steps (each hour)</h3>
@@ -84,10 +84,11 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <div class="tw"><table>
 <tr><th>Round</th><th>Time</th><th>Razorpay paid count</th><th>Payment</th><th>Shopify order</th><th>Result</th></tr>
 <tr><td>Start</td><td>18 Dec 02:10 UTC</td><td>1 of 12</td><td><code>pay_UDL8SuEzvdb4ho</code> ₹60</td><td>#1035</td><td><span class="tag t-ok">Pass</span> first payment</td></tr>
-<tr><td>Hour 1</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
-<tr><td>Hour 2</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
-<tr><td>Hour 3</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
-<tr><td>Hour 4</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+<tr><td>Round 1 (charge A)</td><td>18 Dec 05:56:17 UTC</td><td>2 of 12</td><td><code>pay_UDOyYRWY6Ss6JD</code> ₹60</td><td>#1038</td><td><span class="tag t-ok">Pass</span> money taken automatically, order created</td></tr>
+<tr><td>Round 1 (charge B)</td><td>18 Dec 05:56:34 UTC</td><td>3 of 12</td><td><code>pay_UDOys9kS1MUZM4</code> ₹60</td><td>#1039</td><td><span class="tag t-ok">Pass</span> second charge 17 s later (button pressed twice); its own order, no duplicate</td></tr>
+<tr><td>Round 2</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+<tr><td>Round 3</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
+<tr><td>Round 4</td><td>–</td><td>–</td><td>–</td><td>–</td><td><span class="tag t-info">Waiting</span></td></tr>
 </table></div>
 <p class="note">Each successful round creates a real Shopify order (₹60, test payment). When the test is done, these orders can be cancelled from Shopify, or the subscription cancelled with refund from the admin.</p>
 
@@ -158,6 +159,17 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Admin "cancel at end of month"</td><td>Doesn't refund</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Payments page (tracker)</td><td>35 payments, ₹27,366.77 collected, ₹1,305 refunded (9); charge numbers (1 of 12, 1 of 6…), refunds and cancelled orders shown; tabs, search by order number and 7-day / 5-week / 90-day upcoming lists work</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Cancellations page</td><td>9 cancellations, ₹800 refunded across 4 orders, reasons listed</td><td><span class="tag t-ok">Pass</span></td></tr>
+</table></div>
+
+<h3>Shopify connection</h3>
+<div class="tw"><table>
+<tr><th>Test</th><th>Expected</th><th>Result</th></tr>
+<tr><td>Basket on the live site, 18 Dec</td><td>Subscription created</td><td><span class="tag t-bad">Fail</span> "Could not reach the payment server": Shopify refused the client credentials token (<code>shop_not_permitted</code>, app and store in different organizations)</td></tr>
+<tr><td>Shopify page shows the problem</td><td>Not working, with the reason and how to fix</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Connect button</td><td>Goes to the store's approval page with the right app, scopes and return address</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Return from Shopify without the browser cookie, or with a wrong signature, other store, changed code</td><td>Refused</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Expired token renewal with an invalid refresh token</td><td>Shopify answers invalid_grant; clear "connect again" message</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Real approval on the live site and automatic hourly renewal</td><td>Connected; orders work; token renews</td><td><span class="tag t-info">Waiting</span> for the redirect URL and approval</td></tr>
 </table></div>
 
 <!-- ------------------------------------------------------------------ -->

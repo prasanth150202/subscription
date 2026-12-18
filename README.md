@@ -43,6 +43,12 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
   and fetches a new one about 5 minutes before it expires, or at once if Shopify rejects it.
   Check the setup with `php bin/shopify-token.php` (add `--renew` to force a new token). The app must be
   installed on the store, and the store must belong to the same organization as the app.
+- **App and store in different organizations** (e.g. a client-owned store; client credentials answer `shop_not_permitted`):
+  set `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET`, add `<APP_URL>/admin/shopify/callback` to the app's **Redirect URLs**
+  (new app version, released), then open `/admin/shopify` on the live site and click **Connect Shopify**. The app gets an
+  expiring offline token (1 hour) plus a refresh token (90 days), keeps both in the `shopify_token` table (shared by every
+  server), and renews them itself. Once connected this method is used before client credentials. If the refresh token
+  expires or the client secret is rotated, the admin gets an email: click Connect again.
 - **Older custom apps**: put the fixed Admin API access token in `SHOPIFY_ADMIN_TOKEN`.
 
 ## Endpoints
@@ -61,6 +67,7 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | GET | `/admin/subscriptions/{id}` | One subscription: basket, payments, orders; edit customer and address; sync, pause, resume, cancel, delete draft |
 | GET/POST | `/admin/new`, `/admin/subscriptions` | Create a basket subscription and get its payment link |
 | GET | `/admin/payments` | Payment tracker: money collected this month and in all, refunds, upcoming charges (7 days / 5 weeks / 90 days), failed monthly payments, every payment with its charge number (2 of 6), order and refund; search and tabs |
+| GET | `/admin/shopify` | Shopify connection: method, live check, scopes, token expiry, **Connect Shopify** (one-time approval for expiring tokens) |
 | GET | `/admin/plans` | Plan options and the Razorpay plans, with a form to create a plan |
 | POST | `/admin/plans` | Create a Razorpay plan (name, monthly ₹, length, description) |
 | POST | `/admin/plans/{id}/retire` | Stop new subscriptions using a plan; running ones keep going |
