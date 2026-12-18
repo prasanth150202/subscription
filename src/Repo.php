@@ -227,6 +227,42 @@ final class Repo
         Db::run('UPDATE "subscription" SET ' . implode(', ', $sets) . ' WHERE "id" = ?', $params);
     }
 
+    /**
+     * Every cancellation request, newest first, with the refunded / cancelled order if any.
+     * @return list<array<string, mixed>>
+     */
+    public static function cancellations(int $limit = 500): array
+    {
+        $rows = Db::all(
+            'SELECT s.*,
+                (SELECT COUNT(*) FROM "payment" p WHERE p."subscriptionId" = s."id") AS "paymentCount",
+                r."shopifyOrderName" AS "refundOrderName", r."amountPaise" AS "refundAmountPaise",
+                r."razorpayRefundId" AS "refundId", r."refundedAt" AS "refundedAt", r."orderCancelledAt" AS "orderCancelledAt"
+             FROM "subscription" s
+             LEFT JOIN LATERAL (
+                SELECT * FROM "payment" p WHERE p."subscriptionId" = s."id" AND (p."razorpayRefundId" IS NOT NULL OR p."orderCancelledAt" IS NOT NULL)
+                ORDER BY p."id" DESC LIMIT 1
+             ) r ON TRUE
+             WHERE s."cancelRequestedAt" IS NOT NULL
+             ORDER BY s."cancelRequestedAt" DESC
+             LIMIT ' . max(1, $limit)
+        );
+        return array_map(static function (array $row): array {
+            $extra = [
+                'paymentCount' => (int) $row['paymentCount'],
+                'refundOrderName' => $row['refundOrderName'],
+                'refundAmountPaise' => $row['refundAmountPaise'] !== null ? (int) $row['refundAmountPaise'] : null,
+                'refundId' => $row['refundId'],
+                'refundedAt' => Db::iso($row['refundedAt']),
+                'orderCancelledAt' => Db::iso($row['orderCancelledAt']),
+            ];
+            foreach (array_keys($extra) as $k) {
+                unset($row[$k]);
+            }
+            return self::subscription($row) + $extra;
+        }, $rows);
+    }
+
     /** Updates refund / order-cancel fields of a payment. */
     public static function updatePayment(int $id, array $fields): void
     {

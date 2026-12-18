@@ -88,7 +88,8 @@ final class Cancellation
         $effectiveAt = $atCycleEnd ? Db::fromUnix($rz['current_end'] ?? $rz['charge_at'] ?? null) : $now;
 
         Repo::updateSubscription($sub['id'], [
-            'status' => (string) ($rz['status'] ?? $status),
+            // An immediate cancel is final even if Razorpay's reply still says "active".
+            'status' => $atCycleEnd ? (string) ($rz['status'] ?? $status) : 'cancelled',
             'nextChargeAt' => null,
             'cancelRequestedAt' => $now,
             'cancelEffectiveAt' => $effectiveAt,

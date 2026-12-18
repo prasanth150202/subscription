@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subscription flows and scenarios</title>
+<style>
+:root{color-scheme:light dark;--bg:#ffffff;--ink:#14110f;--mut:#5d6170;--line:#e3e5ec;--soft:#f3f4f8;--acc:#1d2bd8;--accsoft:#e7e9fd;--ok:#1d7a46;--okbg:#e4f4ea;--bad:#b42318;--badbg:#fde8e5;--warn:#9a5b00;--warnbg:#fdf0dc}
+@media (prefers-color-scheme:dark){:root{--bg:#0d0e18;--ink:#ebe9f2;--mut:#a3a7b8;--line:#262a3d;--soft:#161a2b;--acc:#8e98ff;--accsoft:#1b2150;--ok:#6fd39a;--okbg:#13301f;--bad:#ff8a7a;--badbg:#3a1712;--warn:#f2b866;--warnbg:#33240c}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:40px max(5vw,16px) 64px}
+h1{font:700 clamp(30px,5vw,44px)/1.1 Georgia,"Times New Roman",serif;margin:0 0 12px}
+h2{font:700 clamp(22px,3vw,28px)/1.2 Georgia,"Times New Roman",serif;margin:56px 0 12px;padding-top:12px;border-top:1px solid var(--line);scroll-margin-top:12px}
+h3{font-size:18px;margin:26px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+.lead{font-size:18px;color:var(--mut)}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 8px}
+nav.toc a{color:var(--acc);text-decoration:none;font-weight:600;font-size:14px;border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+nav.toc a:hover{background:var(--accsoft)}
+.box{background:var(--accsoft);border-radius:14px;padding:16px 20px;margin:20px 0}
+.box ul{margin:6px 0 0;padding-left:20px}
+.tw{overflow-x:auto;margin:12px 0 18px;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--soft);font-size:13px;color:var(--mut);font-weight:600}
+tr:last-child td{border-bottom:0}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.88em;background:var(--soft);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+pre{background:var(--soft);border-radius:12px;padding:14px 16px;overflow-x:auto;font-size:13.5px;line-height:1.5}
+pre code{background:none;padding:0}
+.flow{list-style:none;padding:0;margin:16px 0}
+.flow li{position:relative;padding:0 0 16px 46px}
+.flow li::before{content:counter(f);counter-increment:f;position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px}
+.flow li:not(:last-child)::after{content:"";position:absolute;left:15px;top:34px;bottom:2px;width:2px;background:var(--line)}
+.flow{counter-reset:f}
+.flow b{display:block}
+.flow span{color:var(--mut);font-size:15px}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 8px;margin-right:4px;white-space:nowrap}
+.t-ok{background:var(--okbg);color:var(--ok)}.t-bad{background:var(--badbg);color:var(--bad)}.t-warn{background:var(--warnbg);color:var(--warn)}.t-info{background:var(--accsoft);color:var(--acc)}
+.note{border-left:3px solid var(--warn);padding:2px 0 2px 14px;margin:14px 0}
+footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:var(--mut);font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Subscription flows and scenarios</h1>
+<p class="lead">How basket subscriptions work from the customer's first click to the last monthly box: subscribing, paying, monthly orders, cancelling and refunds, plus what the admin sees and what to do when something goes wrong.</p>
+
+<div class="box">
+  <b>The system in one paragraph.</b> A customer builds a basket on the Shopify store and picks a 3, 6 or 12-month plan. The server prices it, creates a Razorpay subscription, and the customer pays once to set up automatic monthly payments (card, UPI AutoPay or bank mandate). Every successful monthly charge becomes one Shopify order with all the basket products. Customers can view and cancel from a private link. If the current box hasn't shipped, it is cancelled and refunded. Otherwise the subscription ends after the paid month.
+</div>
+
+<nav class="toc" aria-label="Sections">
+  <a href="#parts">Parts</a><a href="#subscribe">Subscribe</a><a href="#pay">Pay and result page</a><a href="#monthly">Monthly orders</a><a href="#customers">Customer data</a><a href="#problems">Payment problems</a><a href="#cancel">Cancel and refund</a><a href="#admin">Admin</a><a href="#emails">Emails</a><a href="#api">API</a><a href="#trouble">Troubleshooting</a><a href="#setup">Setup</a>
+</nav>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="parts">1. The parts</h2>
+<div class="tw"><table>
+<thead><tr><th>Part</th><th>Where</th><th>Job</th></tr></thead>
+<tbody>
+<tr><td>Basket page</td><td>Shopify theme, "Build your basket" section</td><td>Customer picks products, plan and details, then opens Razorpay Checkout</td></tr>
+<tr><td>Server</td><td>PHP app on Hostinger (<code>eager-azure-newt-05.hostingersite.com</code>)</td><td>Prices baskets, talks to Razorpay and Shopify, creates orders, sends emails</td></tr>
+<tr><td>Database</td><td>Supabase (Postgres)</td><td>Subscriptions, basket items, payments, refunds, webhook log, Razorpay plans</td></tr>
+<tr><td>Razorpay</td><td>Payments</td><td>Plans, subscriptions, monthly charges, refunds, webhooks</td></tr>
+<tr><td>Shopify</td><td>Store</td><td>Products, prices and stock; receives one paid order per charge</td></tr>
+<tr><td>Result page</td><td><code>/pages/subscriptioncheckout</code></td><td>Shows the outcome after checkout (paid, failed, cancelled, timed out)</td></tr>
+<tr><td>Manage page</td><td><code>/pages/manage-subscription</code></td><td>Customer views and cancels their subscription (no login)</td></tr>
+<tr><td>Admin</td><td><code>/admin</code> on the server</td><td>All subscriptions, actions, cancellations, plans</td></tr>
+</tbody></table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="subscribe">2. Subscribing</h2>
+<ol class="flow">
+  <li><b>Customer builds a basket</b><span>Chooses products and quantities, a plan length and fills in name, email, phone and address.</span></li>
+  <li><b>Basket page calls <code>POST /api/subscriptions</code></b><span>It sends the items, plan, customer details and the monthly price it showed (<code>expectedMonthlyAmount</code>).</span></li>
+  <li><b>Server checks and prices</b><span>It reads live prices and stock from Shopify and applies the plan discount. The monthly price is the basket total × (100 − discount) ÷ 100, rounded to the paisa.</span></li>
+  <li><b>Server gets a Razorpay plan</b><span>It uses one plan per monthly amount and length, reused for every basket with the same price.</span></li>
+  <li><b>Server creates the subscription</b><span>It's created in Razorpay with exactly 3, 6 or 12 charges, then saved with its items at the locked prices.</span></li>
+  <li><b>Basket page opens Razorpay Checkout</b><span>It uses the <code>checkout</code> options from the response.</span></li>
+</ol>
+
+<h3>Plans</h3>
+<div class="tw"><table>
+<thead><tr><th>Length</th><th>Discount</th><th>Charges</th></tr></thead>
+<tbody><tr><td>3 months</td><td>15%</td><td>3 monthly</td></tr><tr><td>6 months</td><td>30%</td><td>6 monthly</td></tr><tr><td>12 months</td><td>40%</td><td>12 monthly</td></tr></tbody>
+</table></div>
+<p>These are set by <code>SUBSCRIPTION_PLANS=3:15,6:30,12:40</code> in the server <code>.env</code>, and the basket page must show the same numbers.</p>
+
+<h3>What can go wrong when subscribing</h3>
+<div class="tw"><table>
+<thead><tr><th>Scenario</th><th>Response</th><th>Customer sees</th></tr></thead>
+<tbody>
+<tr><td>A product is sold out</td><td><span class="tag t-bad">400</span></td><td>"X is sold out. Remove it from your basket and try again."</td></tr>
+<tr><td>Quantity above stock</td><td><span class="tag t-bad">400</span> with <code>stock</code></td><td>"Only 2 left of X. Lower the quantity to 2 or less and try again."</td></tr>
+<tr><td>Price changed since the page loaded</td><td><span class="tag t-warn">409</span> with <code>monthlyAmount</code></td><td>"Prices have changed…" with the new monthly price</td></tr>
+<tr><td>Wrong plan or discount</td><td><span class="tag t-bad">400</span></td><td>Field error</td></tr>
+<tr><td>Missing or invalid details</td><td><span class="tag t-bad">400</span> with <code>fields</code></td><td>Error under the field, for example <code>shippingAddress.zip</code></td></tr>
+<tr><td>Too many attempts</td><td><span class="tag t-bad">429</span></td><td>More than 20 in 15 minutes from one IP</td></tr>
+</tbody></table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="pay">3. Paying, and the result page</h2>
+<ol class="flow">
+  <li><b>Customer pays in Razorpay Checkout</b><span>By card, UPI AutoPay (GPay, PhonePe and so on) or netbanking mandate. This first payment is month 1.</span></li>
+  <li><b>Razorpay posts to <code>/api/subscriptions/callback</code></b><span>The server checks the signature.</span></li>
+  <li><b>Server creates the Shopify order before redirecting</b><span>The customer stays on Razorpay's "processing" screen, usually 3–8 seconds and at most 20. The server confirms the payment, records it and creates the order.</span></li>
+  <li><b>Customer lands on the result page</b><span>The order number is already there. The page loads details from <code>/api/subscriptions/status</code> and shows a loader while the state is <code>processing</code>.</span></li>
+</ol>
+
+<div class="tw"><table>
+<thead><tr><th>Scenario</th><th>Result page link</th><th>Page shows</th></tr></thead>
+<tbody>
+<tr><td><span class="tag t-ok">Paid</span></td><td><code>?status=success&amp;subscription_id&amp;payment_id&amp;token</code></td><td>"Order confirmed" with the order number, products, plan, payment method and a "Manage subscription" button</td></tr>
+<tr><td><span class="tag t-bad">Payment failed</span></td><td><code>?status=failed&amp;error_code&amp;error_reason&amp;error_description…</code></td><td>The reason and a "Try again" or "Complete payment" button</td></tr>
+<tr><td><span class="tag t-bad">Signature invalid</span></td><td><code>?status=failed&amp;error_code=SIGNATURE_MISMATCH</code></td><td>"We could not confirm this payment"</td></tr>
+<tr><td><span class="tag t-warn">Window closed</span></td><td><code>?status=cancelled</code> (sent by the basket page)</td><td>"No money taken" and a link to finish paying the same subscription</td></tr>
+<tr><td><span class="tag t-warn">Timed out</span> (15 min)</td><td><code>?status=timeout</code> (sent by the basket page)</td><td>Same as window closed</td></tr>
+</tbody></table></div>
+<p class="note">A Razorpay payment link (<code>rzp.io/…</code>) never returns to the store. Only checkout opened from the basket page redirects to the result page.</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="monthly">4. Monthly charges and orders</h2>
+<ol class="flow">
+  <li><b>Razorpay charges automatically each month</b><span>For UPI AutoPay, Razorpay sends the customer the required pre-debit notice.</span></li>
+  <li><b>Razorpay sends the <code>subscription.charged</code> webhook</b><span>It goes to <code>/webhooks/razorpay</code>, which checks the signature and skips duplicates.</span></li>
+  <li><b>Server records the payment and creates one Shopify order</b><span>The order holds every basket product at the locked price, the discount <code>SUBSCRIPTION-6M-30OFF</code> (for example) and the note "Charge N of M". Its total equals the amount charged, and it's marked paid.</span></li>
+  <li><b>Customer gets "Payment received: order #…"</b><span>The email includes the "View or cancel your subscription" link.</span></li>
+  <li><b>After the last charge</b><span>Razorpay marks the subscription <code>completed</code>, and no more orders follow.</span></li>
+</ol>
+
+<h3>Safety nets</h3>
+<div class="tw"><table>
+<thead><tr><th>Situation</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td>Webhook and callback arrive together</td><td>A per-payment lock means only one creates the order, so there are never duplicates</td></tr>
+<tr><td>Stock ran out ("Unable to reserve inventory")</td><td>The order is retried ignoring the stock rule, and the admin gets "Order #… created beyond stock". A paid customer always gets an order.</td></tr>
+<tr><td>Shopify or webhook failed</td><td>The <b>daily check</b> (<code>php bin/daily-check.php</code>, or the button in the admin) syncs statuses, finds missed payments and creates missing orders</td></tr>
+<tr><td>Old webhook arrives late</td><td>A cancelled, completed or expired subscription is never set back to active</td></tr>
+<tr><td>Payment was refunded</td><td>No order is ever created for it</td></tr>
+</tbody></table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="customers">5. Customer data and duplicates</h2>
+<p>The same person can subscribe as many times as they like, with the same or different details. Every subscription is saved separately.</p>
+<div class="tw"><table>
+<thead><tr><th>Case</th><th>Shopify customer</th></tr></thead>
+<tbody>
+<tr><td>New email</td><td>A new customer is created</td></tr>
+<tr><td>Email already used</td><td>The order goes to the existing customer, found by exact email, even seconds after their first subscription</td></tr>
+<tr><td>New email, phone already on another customer</td><td>Shopify allows a phone on only one customer, so the customer is created without it. The phone is kept in the customer note, on the order and on the shipping address.</td></tr>
+</tbody></table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="problems">6. Payment problems, pause and end</h2>
+<div class="tw"><table>
+<thead><tr><th>Razorpay status</th><th>Meaning</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td><code>created</code></td><td>Not paid yet</td><td>The status API offers the payment link. Admin: "Delete draft".</td></tr>
+<tr><td><code>authenticated</code> / <code>active</code></td><td>Running</td><td>Orders are created on each charge</td></tr>
+<tr><td><code>pending</code></td><td>A charge failed and Razorpay is retrying</td><td>Customer: "Problem with your subscription payment". The admin gets an alert.</td></tr>
+<tr><td><code>halted</code></td><td>Retries used up</td><td>Same emails. The customer must fix their payment method.</td></tr>
+<tr><td><code>paused</code></td><td>Paused by the admin</td><td>No charges until resumed</td></tr>
+<tr><td><code>cancelled</code> / <code>completed</code> / <code>expired</code></td><td>Ended</td><td>Final. Nothing more is charged.</td></tr>
+</tbody></table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="cancel">7. Cancelling and refunds</h2>
+<p>Customers cancel from their private <b>Manage subscription</b> link, which is in every subscription email and on the result page. No login is needed. The link only opens that one subscription.</p>
+
+<ol class="flow">
+  <li><b>Customer opens <code>/pages/manage-subscription?subscription_id=…&amp;token=…</code></b><span>The page shows the products, plan, orders and, before anything is cancelled, exactly what cancelling will do (<code>cancelNotice</code>).</span></li>
+  <li><b>They press "Cancel my subscription"</b><span>They can pick an optional reason (too expensive, too much product, not happy, other) and add a note.</span></li>
+  <li><b>Server decides using live Razorpay and Shopify data</b><span>See the table below.</span></li>
+  <li><b>The page redraws with the result</b><span>The customer gets an email, and the admin gets an alert with the reason.</span></li>
+</ol>
+
+<div class="tw"><table>
+<thead><tr><th>Situation when they cancel</th><th>Subscription</th><th>Current order</th><th>Money</th></tr></thead>
+<tbody>
+<tr><td><b>Current order not shipped yet</b> (unfulfilled)</td><td><span class="tag t-bad">Cancelled now</span></td><td>Cancelled in Shopify and restocked</td><td><span class="tag t-ok">Full refund</span> through Razorpay to the original method (5–7 working days)</td></tr>
+<tr><td><b>Current order already shipped</b></td><td><span class="tag t-warn">Ends after the paid month</span>; still "active" until then</td><td>Kept and delivered</td><td>No refund; no more charges</td></tr>
+<tr><td>Last month of the plan</td><td>Ends by itself at the end of the month (Razorpay doesn't accept a cycle-end cancel here; the request is recorded)</td><td>Depends on the rows above</td><td>No more charges</td></tr>
+<tr><td>Never paid, paused, or payments failing</td><td><span class="tag t-bad">Cancelled now</span></td><td>None</td><td>Nothing to refund</td></tr>
+<tr><td>Already set to end, or already ended</td><td>No change; the cancel button is hidden</td><td>—</td><td>—</td></tr>
+</tbody></table></div>
+
+<h3>Messages the customer sees</h3>
+<div class="tw"><table>
+<thead><tr><th>Result</th><th>Message</th></tr></thead>
+<tbody>
+<tr><td>Refunded</td><td>"Your subscription is cancelled. Order #1026 is cancelled and ₹280.00 has been refunded to your original payment method (usually 5–7 working days)."</td></tr>
+<tr><td>Ends after this month</td><td>"Your subscription is cancelled. It ends after the month you have already paid for, and you will not be charged again."</td></tr>
+<tr><td>Cancelled, nothing paid</td><td>"Your subscription is cancelled. You will not be charged again."</td></tr>
+<tr><td>Clicked twice</td><td>"Your subscription is already set to end after the current month." or "This subscription has already ended."</td></tr>
+</tbody></table></div>
+
+<h3>If something fails during a refund</h3>
+<p>Each step is recorded on the payment, so a retry only repeats what failed. If the Razorpay refund or the Shopify cancel fails, the subscription is still cancelled and the admin gets <b>"Refund or order cancel needs attention"</b> saying exactly what to do by hand. The admin button <b>"Cancel order #… and refund ₹…"</b> retries it.</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="admin">8. The admin</h2>
+<p><code>https://eager-azure-newt-05.hostingersite.com/admin</code> uses the browser sign-in (<code>ADMIN_USER</code> / <code>ADMIN_PASSWORD</code>).</p>
+<div class="tw"><table>
+<thead><tr><th>Page</th><th>What it shows and does</th></tr></thead>
+<tbody>
+<tr><td><b>Subscriptions</b></td><td>Counts by status, tabs (active, drafts, payment problems, paused, ended) and search by name, email or ID</td></tr>
+<tr><td><b>A subscription</b></td><td>
+  <ul style="margin:0;padding-left:18px">
+    <li>Basket, live Razorpay paid and remaining counts, payments with their Shopify orders and refunds</li>
+    <li>Cancellation (who, when, end date, reason) and the customer's manage link</li>
+    <li>Actions: Sync, Pause, Resume, Cancel at cycle end (stops future charges only), Cancel now, "Cancel order #… and refund ₹…" (only while unshipped), Delete draft (unpaid only), and edit customer and address</li>
+  </ul>
+</td></tr>
+<tr><td><b>New subscription</b></td><td>Build a basket for a customer and get a payment link</td></tr>
+<tr><td><b>Plans</b></td><td>Plan options and the Razorpay plans the server created</td></tr>
+<tr><td><b>Cancellations</b></td><td>Every cancellation: when, customer, plan, by customer or admin, reason, outcome (ends on, or cancelled immediately), order cancelled and refund ID. Totals for refunds and "ending after this month", plus a "Why customers cancel" summary.</td></tr>
+</tbody></table></div>
+<p class="note">Admin buttons only accept clicks from the admin page itself; posts from other sites are blocked.</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="emails">9. Emails</h2>
+<div class="tw"><table>
+<thead><tr><th>When</th><th>To</th><th>Subject</th></tr></thead>
+<tbody>
+<tr><td>First payment goes through</td><td>Customer</td><td>Your subscription is active (with the manage link)</td></tr>
+<tr><td>Every order created</td><td>Customer</td><td>Payment received: order #… (with the manage link)</td></tr>
+<tr><td>Charge failed</td><td>Customer and admin</td><td>Problem with your subscription payment / Subscription pending or halted</td></tr>
+<tr><td>Cancelled with refund</td><td>Customer</td><td>Your subscription is cancelled and refunded</td></tr>
+<tr><td>Cancelled at cycle end</td><td>Customer</td><td>Your subscription cancellation is confirmed</td></tr>
+<tr><td>Razorpay finishes a cancellation</td><td>Customer</td><td>Your subscription has been cancelled</td></tr>
+<tr><td>Any customer cancellation</td><td>Admin</td><td>[Subscriptions] Customer cancelled a subscription (with the reason)</td></tr>
+<tr><td>Order created beyond stock</td><td>Admin</td><td>[Subscriptions] Order #… created beyond stock</td></tr>
+<tr><td>Refund or order cancel failed</td><td>Admin</td><td>[Subscriptions] Refund or order cancel needs attention</td></tr>
+</tbody></table></div>
+<p>Emails are only sent when <code>SMTP_HOST</code>, <code>SMTP_USER</code> and <code>SMTP_PASS</code> are set; otherwise they're written to the log.</p>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="api">10. API for the storefront</h2>
+<div class="tw"><table>
+<thead><tr><th>Call</th><th>Used by</th><th>Returns</th></tr></thead>
+<tbody>
+<tr><td><code>POST /api/subscriptions</code></td><td>Basket page</td><td><code>subscriptionId</code>, <code>checkout</code> options, <code>result</code> URLs (cancelled and timeout), <code>plan</code> breakdown</td></tr>
+<tr><td><code>POST /api/subscriptions/callback</code></td><td>Razorpay Checkout</td><td>A redirect to the result page</td></tr>
+<tr><td><code>GET /api/subscriptions/status</code></td><td>Result page</td><td><code>state</code> (confirmed, processing, awaiting_payment, payment_problem, paused, ended), plan, items, payment, order, <code>paymentLink</code>, <code>manageUrl</code></td></tr>
+<tr><td><code>GET /api/subscriptions/manage</code></td><td>Manage page</td><td><code>state</code> (active, cancel_scheduled, ended, awaiting_payment, other), plan, items, orders (with cancelled and refunded flags), <code>cancellation</code>, <code>canCancel</code>, <code>cancelMode</code>, <code>cancelNotice</code>, <code>refundOnCancel</code></td></tr>
+<tr><td><code>POST /api/subscriptions/cancel</code></td><td>Manage page</td><td><code>result</code> (scheduled, cancelled, already_scheduled, already_ended), <code>refund</code>, <code>message</code>, plus the manage fields</td></tr>
+</tbody></table></div>
+<p>All amounts are in paise (divide by 100). Only the store's domain may call these from a browser. The status and manage links carry a <code>token</code> that only opens that subscription; no email, phone or address is ever returned.</p>
+<pre><code>POST /api/subscriptions/cancel
+{ "subscription_id": "sub_…", "token": "…", "reason": "Too expensive: optional note" }
+
+→ { "result": "cancelled",
+    "refund": { "orderName": "#1026", "amountPaise": 28000, "refunded": true, "orderCancelled": true },
+    "message": "Your subscription is cancelled. Order #1026 is cancelled and ₹280.00 has been refunded…",
+    "state": "ended", … }</code></pre>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="trouble">11. Troubleshooting</h2>
+<p>These are problems we actually hit, and what fixed them.</p>
+<div class="tw"><table>
+<thead><tr><th>Symptom</th><th>Cause</th><th>Fix or what to do</th></tr></thead>
+<tbody>
+<tr><td>Result page says "Payment failed / SIGNATURE_MISMATCH" but money was taken</td><td>Razorpay posted the callback as multipart form data</td><td>Fixed: both formats are read. Open the success link from the admin if needed.</td></tr>
+<tr><td>Result page opens before the order exists</td><td>The order used to be created only by the webhook, after the redirect</td><td>Fixed: the callback creates it first, and the page shows a loader while it's "processing"</td></tr>
+<tr><td>Paid but no Shopify order</td><td>Stock too low, phone already used, or a Shopify outage</td><td>Fixed automatically for stock and phone. Otherwise run the <b>daily check</b>.</td></tr>
+<tr><td>"This app is not approved to access the Order object"</td><td>The Shopify app lacks protected customer data access</td><td>Use the approved app's client ID and secret (<code>SHOPIFY_CLIENT_ID</code> / <code>SHOPIFY_CLIENT_SECRET</code>); the token renews itself</td></tr>
+<tr><td>Admin buttons say "Cross-site request blocked"</td><td>The browser sent <code>Origin: null</code></td><td>Fixed: admin pages allow their own origin</td></tr>
+<tr><td>Manage page shows "ends after this month" after a refund cancel</td><td>A late Razorpay webhook set the status back to active</td><td>Fixed: ended subscriptions can't be revived. Use "Sync" in the admin for old records.</td></tr>
+<tr><td>Manage page: "Invalid or expired link"</td><td>The token doesn't match, or <code>RAZORPAY_KEY_SECRET</code> changed</td><td>Copy the link from the admin ("Customer manage link")</td></tr>
+<tr><td>Can't see the Shopify pages</td><td>The store is password-protected</td><td>Enter the store password first</td></tr>
+<tr><td>"Too many requests" in the daily check</td><td>Razorpay rate limit</td><td>Harmless; the next run catches up</td></tr>
+</tbody></table></div>
+
+<!-- ------------------------------------------------------------------ -->
+<h2 id="setup">12. Setup and deploy</h2>
+<ol class="flow">
+  <li><b>Code</b><span>Push to GitHub, and Hostinger deploys it into <code>public_html</code> automatically (PHP 8.3).</span></li>
+  <li><b>Database</b><span>Run <code>php bin/migrate.php</code> after adding a file to <code>migrations/</code>. Migrations 001–005 are applied.</span></li>
+  <li><b>Server <code>.env</code></b><span>Razorpay keys and webhook secret, Supabase, Shopify client ID and secret, <code>STORE_URL</code>, <code>APP_URL</code>, admin password, SMTP, and optional <code>CHECKOUT_RESULT_URL</code> / <code>MANAGE_SUBSCRIPTION_URL</code> / <code>SUBSCRIPTION_PLANS</code>.</span></li>
+  <li><b>Razorpay webhook</b><span><code>https://eager-azure-newt-05.hostingersite.com/webhooks/razorpay</code> with the subscription events.</span></li>
+  <li><b>Shopify pages</b><span><code>subscriptioncheckout</code> (template <code>subscriptioncheckout</code>) and <code>manage-subscription</code> (template <code>manage-subscription</code>). Set "Subscription app URL" in both sections.</span></li>
+  <li><b>Daily check</b><span>Schedule <code>php bin/daily-check.php</code> once a day (Hostinger cron), or run it from the admin.</span></li>
+</ol>
+
+<footer>Subscription app (PHP) · Razorpay subscriptions + Shopify. Updated 18 December 2026.</footer>
+</div>
+</body>
+</html>

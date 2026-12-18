@@ -74,6 +74,14 @@ final class Webhooks
         }
 
         $previousStatus = $sub['status'];
+        // Razorpay can deliver events late or retry old ones. Cancelled / completed / expired is final:
+        // an old "active" event must not bring a cancelled subscription back to life.
+        if (in_array($previousStatus, Repo::FINAL_STATUSES, true) && !in_array($rzSub['status'], Repo::FINAL_STATUSES, true)) {
+            Logger::info('Ignored a stale webhook status for an ended subscription', [
+                'event' => $eventName, 'razorpaySubscriptionId' => $rzSub['id'], 'stored' => $previousStatus, 'event_status' => $rzSub['status'],
+            ]);
+            $rzSub['status'] = $previousStatus;
+        }
         Repo::updateSubscription($sub['id'], [
             'status' => $rzSub['status'],
             'nextChargeAt' => Db::fromUnix($rzSub['charge_at'] ?? null),

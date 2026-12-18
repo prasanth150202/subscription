@@ -551,6 +551,81 @@ final class Admin
     // ---------------------------------------------------------------- plans
 
     /** GET /admin/plans */
+    /** GET /admin/cancellations: who cancelled, when, why, and what was refunded. */
+    public static function cancellations(Request $request): void
+    {
+        $list = Repo::cancellations();
+        $by = is_string($_GET['by'] ?? null) && in_array($_GET['by'], ['customer', 'admin'], true) ? $_GET['by'] : null;
+
+        $counts = ['all' => count($list), 'customer' => 0, 'admin' => 0, 'ending' => 0, 'refunds' => 0];
+        $refundedPaise = 0;
+        $reasons = [];
+        foreach ($list as $c) {
+            $counts[$c['cancelledBy'] === 'admin' ? 'admin' : 'customer']++;
+            if (!in_array($c['status'], Repo::FINAL_STATUSES, true)) {
+                $counts['ending']++;
+            }
+            if ($c['refundId']) {
+                $counts['refunds']++;
+                $refundedPaise += (int) $c['refundAmountPaise'];
+            }
+            if ($c['cancelledBy'] !== 'admin') {
+                // "Too expensive: free text" → group by the chosen option.
+                $key = trim(explode(':', (string) ($c['cancelReason'] ?? ''), 2)[0]) ?: 'No reason given';
+                $reasons[$key] = ($reasons[$key] ?? 0) + 1;
+            }
+        }
+        arsort($reasons);
+
+        $rows = '';
+        foreach ($list as $c) {
+            if ($by && ($c['cancelledBy'] === 'admin' ? 'admin' : 'customer') !== $by) {
+                continue;
+            }
+            $ended = in_array($c['status'], Repo::FINAL_STATUSES, true);
+            // Cancelled on the spot, or ended before its scheduled date (refunded early).
+            $immediate = $c['cancelEffectiveAt'] === null || $c['cancelEffectiveAt'] === $c['cancelRequestedAt']
+                || strtotime($c['cancelEffectiveAt']) > time();
+            $outcome = match (true) {
+                !$ended => '<span class="warn">Ends ' . self::formatDate($c['cancelEffectiveAt']) . '</span><br><span class="muted">active until then</span>',
+                $immediate => '<span class="bad">Cancelled immediately</span>',
+                default => '<span class="muted">Ended ' . self::formatDate($c['cancelEffectiveAt']) . '</span>',
+            };
+            $refund = $c['refundId'] || $c['orderCancelledAt']
+                ? ($c['refundOrderName'] ? 'Order ' . self::e($c['refundOrderName']) . ($c['orderCancelledAt'] ? ' cancelled' : ' <span class="bad">NOT cancelled</span>') . '<br>' : '')
+                    . ($c['refundId'] ? '<span class="good">' . self::money((int) $c['refundAmountPaise']) . ' refunded</span><br><code>' . self::e($c['refundId']) . '</code>' : '<span class="bad">Refund missing</span>')
+                : '<span class="muted">No refund' . ($c['paymentCount'] ? ' (paid month kept)' : ' (never paid)') . '</span>';
+            $rows .= '<tr>
+                <td>' . self::formatDate($c['cancelRequestedAt']) . '</td>
+                <td><a href="/admin/subscriptions/' . $c['id'] . '">' . self::e($c['name']) . '</a><br><span class="muted">' . self::e($c['email']) . '</span></td>
+                <td>' . self::planText($c) . '<br><code class="muted">' . self::e($c['razorpaySubscriptionId']) . '</code></td>
+                <td>' . ($c['cancelledBy'] === 'admin' ? 'Admin' : 'Customer') . '</td>
+                <td>' . ($c['cancelReason'] ? self::e($c['cancelReason']) : '<span class="muted">—</span>') . '</td>
+                <td>' . $outcome . '</td>
+                <td>' . $refund . '</td>
+            </tr>';
+        }
+
+        $reasonRows = '';
+        foreach ($reasons as $reason => $n) {
+            $reasonRows .= '<tr><td>' . self::e($reason) . '</td><td class="num">' . $n . '</td></tr>';
+        }
+        $tab = static fn (?string $key, string $label, int $n): string =>
+            '<a class="tab' . ($by === $key ? ' on' : '') . '" href="/admin/cancellations' . ($key ? '?by=' . $key : '') . '">' . $label . ' (' . $n . ')</a>';
+
+        $body = '<h1>Cancellations</h1>
+            <div class="cards">' . self::card('Cancellations', $counts['all'], '') . self::card('By customers', $counts['customer'], 'info')
+            . self::card('By admin', $counts['admin'], 'muted') . self::card('Ending after this month', $counts['ending'], 'warn')
+            . '<div class="card"><div class="card-n good">' . self::money($refundedPaise) . '</div><div class="muted">Refunded (' . $counts['refunds'] . ' orders)</div></div></div>
+            <div class="tabs">' . $tab(null, 'All', $counts['all']) . $tab('customer', 'Customers', $counts['customer']) . $tab('admin', 'Admin', $counts['admin']) . '</div>
+            <div class="table-wrap"><table><thead><tr><th>Requested</th><th>Customer</th><th>Plan</th><th>By</th><th>Reason</th><th>Outcome</th><th>Order / refund</th></tr></thead>
+            <tbody>' . ($rows ?: '<tr><td colspan="7" class="muted">No cancellations yet.</td></tr>') . '</tbody></table></div>
+            <section style="margin-top:1rem"><h2>Why customers cancel</h2>
+            <table><thead><tr><th>Reason</th><th class="num">Customers</th></tr></thead><tbody>'
+            . ($reasonRows ?: '<tr><td colspan="2" class="muted">No customer cancellations yet.</td></tr>') . '</tbody></table></section>';
+        Response::html(self::page('Cancellations', $body, 'cancellations'));
+    }
+
     public static function plans(Request $request): void
     {
         $rows = '';
@@ -827,7 +902,7 @@ final class Admin
   @media (max-width: 640px) { main { padding: 1rem; } .fields { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr; } }
 </style></head><body>
 <header><strong>Subscriptions admin</strong>
-  <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('plans', '/admin/plans', 'Plans') . '</nav>
+  <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('plans', '/admin/plans', 'Plans') . $link('cancellations', '/admin/cancellations', 'Cancellations') . '</nav>
   <form method="post" action="/admin/daily-check" data-confirm="Run the daily check now? It syncs every subscription with Razorpay and creates any missing Shopify orders."><button class="small">Run daily check</button></form>
 </header>
 <main>' . $body . '</main>

@@ -66,6 +66,7 @@ $routes = [
     ['GET', '#^/admin/api/subscriptions$#', [Admin::class, 'apiSubscriptions']],
     ['GET', '#^/admin/new$#', [Admin::class, 'newForm']],
     ['GET', '#^/admin/plans$#', [Admin::class, 'plans']],
+    ['GET', '#^/admin/cancellations$#', [Admin::class, 'cancellations']],
     ['POST', '#^/admin/subscriptions$#', [Admin::class, 'create']],
     ['GET', '#^/admin/subscriptions/(\d+)$#', [Admin::class, 'show']],
     ['POST', '#^/admin/subscriptions/(\d+)/edit$#', [Admin::class, 'edit']],
