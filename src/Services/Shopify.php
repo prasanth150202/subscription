@@ -334,7 +334,7 @@ final class Shopify
                 'Content-Type: application/json',
                 'X-Shopify-Access-Token: ' . $token,
             ],
-            CURLOPT_POSTFIELDS => json_encode(['query' => $query, 'variables' => $variables], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            CURLOPT_POSTFIELDS => json_encode(['query' => $query, 'variables' => $variables ?: new \stdClass()], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 15,
         ]);

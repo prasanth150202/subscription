@@ -169,7 +169,10 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Connect button</td><td>Goes to the store's approval page with the right app, scopes and return address</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Return from Shopify without the browser cookie, or with a wrong signature, other store, changed code</td><td>Refused</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Expired token renewal with an invalid refresh token</td><td>Shopify answers invalid_grant; clear "connect again" message</td><td><span class="tag t-ok">Pass</span></td></tr>
-<tr><td>Real approval on the live site and automatic hourly renewal</td><td>Connected; orders work; token renews</td><td><span class="tag t-info">Waiting</span> for the redirect URL and approval</td></tr>
+<tr><td>Real approval on the live site</td><td>Connected</td><td><span class="tag t-ok">Pass</span> Hapliearth connected 18 Dec 3:11 pm, scopes read_products, write_customers, write_orders, refresh token valid 90 days</td></tr>
+<tr><td>Live basket after connecting (Peanut Butter Muesli 400g, 3 months, ₹339.15/month)</td><td>Subscription created</td><td><span class="tag t-ok">Pass</span> <code>sub_UDStGcrtuNr1zi</code> (unpaid draft)</td></tr>
+<tr><td>Connection check on the admin page</td><td>Shows Working</td><td><span class="tag t-ok">Pass</span> after fixing an empty-variables bug in the check</td></tr>
+<tr><td>Automatic hourly renewal</td><td>New token about 5 minutes before the hour ends</td><td><span class="tag t-info">Waiting</span> first renewal around 10:36 UTC</td></tr>
 </table></div>
 
 <!-- ------------------------------------------------------------------ -->
