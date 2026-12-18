@@ -8,7 +8,9 @@ use App\Db;
 use App\Http\Request;
 use App\Http\Response;
 use App\Logger;
+use App\Repo;
 use App\Services\CheckoutResult;
+use App\Services\Orders;
 use App\Services\Razorpay;
 
 /**
@@ -22,7 +24,11 @@ use App\Services\Razorpay;
  * - a bad signature → ?status=failed&error_code=SIGNATURE_MISMATCH
  *
  * Closing the window or a timeout never reaches the server; the storefront sends the customer to the
- * cancelledUrl / timeoutUrl it got from POST /api/subscriptions. Orders are created by the webhook.
+ * cancelledUrl / timeoutUrl it got from POST /api/subscriptions.
+ *
+ * On success the Shopify order is created here, before the redirect (the customer keeps seeing
+ * Razorpay's "processing" screen meanwhile), so the result page opens with the order ready. The
+ * webhook and the daily check still create it if this step fails or takes too long.
  */
 final class Callback
 {
@@ -72,7 +78,58 @@ final class Callback
              WHERE "razorpaySubscriptionId" = ? AND "status" = \'created\'',
             [$subscriptionId]
         );
+        self::createOrderNow($subscriptionId, $paymentId);
         Response::redirect(CheckoutResult::url('success', $subscriptionId, $paymentId));
+    }
+
+    /** Longest the customer waits here before going to the result page anyway (it keeps polling). */
+    private const ORDER_WAIT_SECONDS = 20;
+
+    /** Records the payment and creates its Shopify order now. Never throws: the redirect must happen. */
+    private static function createOrderNow(string $subscriptionId, string $paymentId): void
+    {
+        $started = microtime(true);
+        $timeLeft = static fn (): float => self::ORDER_WAIT_SECONDS - (microtime(true) - $started);
+        ignore_user_abort(true);
+        set_time_limit(self::ORDER_WAIT_SECONDS + 30);
+        try {
+            $sub = Repo::subscriptionByRazorpayId($subscriptionId);
+            if (!$sub) {
+                return;
+            }
+            $payment = Repo::paymentByRazorpayId($paymentId);
+            if (!$payment) {
+                // Razorpay captures subscription payments automatically; it can take a moment.
+                do {
+                    $rz = Razorpay::fetchPayment($paymentId);
+                    if (($rz['status'] ?? '') === 'captured') {
+                        break;
+                    }
+                    if (($rz['status'] ?? '') !== 'authorized' || $timeLeft() < 3) {
+                        Logger::info('Callback left the order to the webhook', ['paymentId' => $paymentId, 'status' => $rz['status'] ?? null]);
+                        return;
+                    }
+                    usleep(1_500_000);
+                } while (true);
+                Repo::insertPaymentIfNew($sub['id'], $paymentId, (int) $rz['amount'], 'captured', Db::fromUnix($rz['created_at'] ?? null));
+                $payment = Repo::paymentByRazorpayId($paymentId);
+            }
+            if (!$payment || $payment['shopifyOrderId']) {
+                return;
+            }
+            if (Orders::fulfilPayment($payment['id']) !== null) {
+                return;
+            }
+            // The webhook is creating it right now: wait for it to finish.
+            while ($timeLeft() > 0) {
+                usleep(1_000_000);
+                if (Repo::paymentById($payment['id'])['shopifyOrderId'] ?? null) {
+                    return;
+                }
+            }
+        } catch (\Throwable $error) {
+            Logger::error('Callback could not create the order; the webhook / daily check will', ['paymentId' => $paymentId, 'err' => $error]);
+        }
     }
 
     private static function str(mixed $value): string
