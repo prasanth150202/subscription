@@ -18,6 +18,9 @@ use App\Services\RazorpayError;
  *
  * GET  /api/subscriptions/manage?subscription_id=…&token=…
  * POST /api/subscriptions/cancel   {"subscription_id": "…", "token": "…", "reason": "optional text"}
+ * POST /api/subscriptions/lookup   {"order": "#1031", "contact": "email or phone"}
+ *      For customers without the link: the order number plus the email or phone used at checkout.
+ *      Returns subscription_id + token (then use the calls above) and the same details as GET.
  *
  * No email, phone or address is returned.
  */
@@ -30,6 +33,51 @@ final class ManageSubscription
         if ($sub) {
             Response::json(self::view($sub));
         }
+    }
+
+    /** POST /api/subscriptions/lookup */
+    public static function lookup(Request $request): void
+    {
+        $body = $request->body() ?? [];
+        $order = is_string($body['order'] ?? null) ? trim($body['order']) : '';
+        $contact = is_string($body['contact'] ?? null) ? trim($body['contact']) : '';
+
+        $fields = [];
+        if (!preg_match('/^#?\s*(\d{1,10})$/', $order, $m)) {
+            $fields['order'] = 'Enter the order number from your confirmation email, e.g. #1031';
+        }
+        $isEmail = str_contains($contact, '@');
+        $digits = preg_replace('/\D+/', '', $contact);
+        if ($isEmail ? filter_var($contact, FILTER_VALIDATE_EMAIL) === false : strlen((string) $digits) < 10) {
+            $fields['contact'] = 'Enter the email address or 10-digit phone number you used when subscribing';
+        }
+        if ($fields) {
+            Response::json(['error' => 'Please check the highlighted fields', 'fields' => $fields], 400);
+            return;
+        }
+
+        // One answer for every mismatch, so the form can't be used to find out which orders or emails exist.
+        $notFound = static fn () => Response::json(['error' => "We couldn't find a subscription with that order number and email or phone. Check both and try again."], 404);
+        $payment = Repo::paymentByOrderName('#' . $m[1]);
+        $sub = $payment ? Repo::subscriptionById($payment['subscriptionId']) : null;
+        if (!$sub) {
+            $notFound();
+            return;
+        }
+        $matches = $isEmail
+            ? strcasecmp(trim((string) $sub['email']), $contact) === 0
+            : substr((string) preg_replace('/\D+/', '', (string) $sub['phone']), -10) === substr((string) $digits, -10);
+        if (!$matches) {
+            Logger::info('Subscription lookup did not match', ['order' => '#' . $m[1], 'by' => $isEmail ? 'email' : 'phone']);
+            $notFound();
+            return;
+        }
+
+        Response::json([
+            'subscription_id' => $sub['razorpaySubscriptionId'],
+            'token' => ManageLink::token($sub['razorpaySubscriptionId']),
+            'manageUrl' => ManageLink::url($sub['razorpaySubscriptionId']),
+        ] + self::view($sub));
     }
 
     /** POST /api/subscriptions/cancel */

@@ -291,6 +291,12 @@ final class Repo
         return $statement->rowCount() > 0;
     }
 
+    /** The payment whose Shopify order is "#1031". */
+    public static function paymentByOrderName(string $orderName): ?array
+    {
+        return self::payment(Db::one('SELECT * FROM "payment" WHERE "shopifyOrderName" = ? ORDER BY "id" DESC LIMIT 1', [$orderName]));
+    }
+
     public static function paymentByRazorpayId(string $razorpayPaymentId): ?array
     {
         return self::payment(Db::one('SELECT * FROM "payment" WHERE "razorpayPaymentId" = ?', [$razorpayPaymentId]));

@@ -60,6 +60,7 @@ $routes = [
     ['GET', '#^/api/subscriptions/status$#', [SubscriptionStatus::class, 'handle']],
     ['GET', '#^/api/subscriptions/manage$#', [ManageSubscription::class, 'show']],
     ['POST', '#^/api/subscriptions/cancel$#', [ManageSubscription::class, 'cancel']],
+    ['POST', '#^/api/subscriptions/lookup$#', [ManageSubscription::class, 'lookup']],
     ['POST', '#^/api/create-order$#', [Payments::class, 'createOrder']],
     ['POST', '#^/api/verify-payment$#', [Payments::class, 'verify']],
     ['GET', '#^/admin$#', [Admin::class, 'index']],
@@ -96,6 +97,10 @@ try {
             return;
         }
         if ($method === 'GET' && $path === '/api/subscriptions/manage' && !Security::rateLimit($request, 'manage', 120, 900)) {
+            return;
+        }
+        // Order number + email/phone can be guessed at, so lookups are kept few.
+        if ($method === 'POST' && $path === '/api/subscriptions/lookup' && !Security::rateLimit($request, 'lookup', 10, 900)) {
             return;
         }
         if ($method === 'POST' && $path === '/api/subscriptions/cancel' && !Security::rateLimit($request, 'cancel', 10, 900)) {
