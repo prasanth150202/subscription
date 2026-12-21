@@ -55,6 +55,7 @@ $routes = [
         }
         Response::json(['status' => 'ok', 'database' => $database]);
     }],
+    ['GET', '#^/pay$#', [Checkout::class, 'pay']],
     ['POST', '#^/webhooks/razorpay$#', [Webhooks::class, 'razorpay']],
     ['POST', '#^/api/subscriptions$#', [CreateSubscription::class, 'handle']],
     ['POST', '#^/api/subscriptions/callback$#', [Callback::class, 'handle']],
@@ -63,7 +64,6 @@ $routes = [
     ['POST', '#^/api/subscriptions/cancel$#', [ManageSubscription::class, 'cancel']],
     ['POST', '#^/api/subscriptions/lookup$#', [ManageSubscription::class, 'lookup']],
     ['POST', '#^/api/customers/lookup$#', [Checkout::class, 'customerLookup']],
-    ['GET', '#^/api/subscriptions/checkout$#', [Checkout::class, 'paymentDetails']],
     ['POST', '#^/api/create-order$#', [Payments::class, 'createOrder']],
     ['POST', '#^/api/verify-payment$#', [Payments::class, 'verify']],
     ['GET', '#^/admin$#', [Admin::class, 'index']],
@@ -117,12 +117,12 @@ try {
         if ($method === 'POST' && $path === '/api/customers/lookup' && !Security::rateLimit($request, 'customer-lookup', 10, 900)) {
             return;
         }
-        if ($method === 'GET' && $path === '/api/subscriptions/checkout' && !Security::rateLimit($request, 'checkout', 60, 900)) {
-            return;
-        }
         if ($method === 'POST' && $path === '/api/subscriptions/cancel' && !Security::rateLimit($request, 'cancel', 10, 900)) {
             return;
         }
+    }
+    if ($path === '/pay' && !Security::rateLimit($request, 'pay', 60, 900)) {
+        return;
     }
     if ($path === '/admin' || str_starts_with($path, '/admin/')) {
         if (!Security::rateLimit($request, 'admin', 200, 900) || !Admin::requireAdmin($request) || !Admin::sameOriginPosts($request)) {

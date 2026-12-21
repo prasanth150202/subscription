@@ -58,8 +58,8 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | GET | `/health` | Status and database check |
 | POST | `/api/subscriptions` | Storefront starts a subscription |
 | POST | `/api/subscriptions/callback` | Razorpay Checkout redirect; sends the customer to `CHECKOUT_RESULT_URL` |
+| GET | `/pay?subscription_id=…&token=…` | Sends the customer to Razorpay's own payment page (Hosted Checkout) for an unpaid subscription; `POST /api/subscriptions` returns this link as `paymentUrl`. After paying, Razorpay posts to the callback → result page; Cancel/back → result page (cancelled), whose "Try again" comes back here. Paid/ended → result page |
 | POST | `/api/customers/lookup` | Basket form, returning customers: `{email}` or `{phone}` → `{found, savedDetailsToken, name, email, phone, area, has}` with masked values only. Send `savedDetailsToken` to `POST /api/subscriptions` and the server fills in any name, email, phone or address left empty (token valid 3 h; 10 lookups per 15 min) |
-| GET | `/api/subscriptions/checkout` | Payment page (`/pages/subscription-payment?subscription_id=…&token=…`): Razorpay options and plan summary; `state` is `ready`, or `paid`/`closed` with `resultUrl` |
 | GET | `/api/subscriptions/status` | Result page details (needs the link's token): state, plan, products, payment, order |
 | GET | `/api/subscriptions/manage` | Manage page details (needs the manage link's token) |
 | POST | `/api/subscriptions/cancel` | Customer cancels from the manage page |

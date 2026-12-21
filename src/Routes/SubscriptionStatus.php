@@ -123,15 +123,9 @@ final class SubscriptionStatus
             ];
         }
 
-        // Not paid yet: the same subscription's Razorpay page, so "Try again" doesn't create a second one.
-        $paymentLink = null;
-        if ($state === 'awaiting_payment' && $status === 'created') {
-            try {
-                $paymentLink = Razorpay::fetchSubscription($subscriptionId)['short_url'] ?? null;
-            } catch (RazorpayError $error) {
-                Logger::warn('Status page could not load the payment link', ['subscriptionId' => $subscriptionId, 'err' => $error->getMessage()]);
-            }
-        }
+        // Not paid yet: Razorpay's page for the same subscription (via /pay, which brings the customer
+        // back to the result page), so "Try again" doesn't create a second one.
+        $paymentLink = $state === 'awaiting_payment' && $status === 'created' ? CheckoutResult::paymentUrl($subscriptionId) : null;
 
         $firstName = explode(' ', trim((string) $s['name']))[0] ?? '';
         Response::json([

@@ -118,9 +118,10 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Token gives the server the same customer's full details; edited token</td><td>Same email, phone and PIN / refused</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Create subscription with the token and nothing else typed</td><td>No missing-details errors (name, email, phone and address filled on the server); without a token all four are "Required"; bad token → "Your saved details have expired"</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Returning customer found only in Shopify (store order, no subscription)</td><td>Preview from their last order</td><td><span class="tag t-warn">Test on live</span> (Shopify blocks this computer's IP)</td></tr>
-<tr><td>Payment page data: unpaid subscription</td><td>Razorpay options + plan summary (₹339.15/month, 3 months, Peanut Butter Muesli 400g)</td><td><span class="tag t-ok">Pass</span></td></tr>
-<tr><td>Payment page data: already-paid subscription (HE5413)</td><td>Sends the customer to the result page instead</td><td><span class="tag t-ok">Pass</span></td></tr>
-<tr><td>Payment page data: wrong token</td><td>403</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Razorpay's hosted payment page accepts a subscription (posted to <code>api.razorpay.com/v1/checkout/embedded</code>)</td><td>Razorpay "Payment Page" for sub_UDStGcrtuNr1zi, with our callback and cancel links</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td><code>/pay</code>: unpaid subscription</td><td>Page that posts straight to Razorpay (key, subscription, "Peanut Butter Muesli – 400g · ₹339.15/month for 3 months", name/email/phone filled in, callback, cancel link); its own CSP only allows that form</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td><code>/pay</code>: already-paid subscription (HE5413)</td><td>303 to the result page (success)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td><code>/pay</code>: wrong token</td><td>403 "This payment link is not valid"</td><td><span class="tag t-ok">Pass</span></td></tr>
 </table></div>
 
 <!-- ------------------------------------------------------------------ -->
@@ -235,7 +236,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
   <li>Closing or declining the payment window, in a real browser.</li>
   <li>A customer cancelling from the live manage page, end to end.</li>
   <li>Live-site speed after pushing.</li>
-  <li>New payment page (<code>/pages/subscription-payment</code>) and form autofill in a real browser.</li>
+  <li>Paying on Razorpay's hosted page in a real browser (success → result page, Cancel → result page "Try again"), and the form autofill.</li>
   <li>A real (live mode) payment before launch.</li>
 </ul>
 

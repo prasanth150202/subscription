@@ -35,10 +35,10 @@ final class CheckoutResult
             || ($paymentId !== '' && hash_equals(self::token($subscriptionId, $paymentId), $token));
     }
 
-    /** The store's payment page for a subscription that isn't paid yet (same token as the result page). */
-    public static function paymentPageUrl(string $subscriptionId): string
+    /** Our /pay link: sends the customer to Razorpay's payment page for a subscription not paid yet. */
+    public static function paymentUrl(string $subscriptionId): string
     {
-        return Config::str('PAYMENT_PAGE_URL') . '?' . http_build_query(['subscription_id' => $subscriptionId, 'token' => self::token($subscriptionId)]);
+        return Config::str('APP_URL') . '/pay?' . http_build_query(['subscription_id' => $subscriptionId, 'token' => self::token($subscriptionId)]);
     }
 
     /** @param array<string, string|null> $extra e.g. error_code, error_description */

@@ -159,12 +159,6 @@ final class Config
             $errors[] = 'CHECKOUT_RESULT_URL: must be a full URL, e.g. https://your-store.com/pages/subscriptioncheckout';
         }
         $v['CHECKOUT_RESULT_URL'] = rtrim($resultUrl ?? $v['STORE_URL'] . '/pages/subscriptioncheckout', '/');
-        // The store page that opens Razorpay Checkout after the basket page creates the subscription.
-        $payUrl = $raw('PAYMENT_PAGE_URL');
-        if ($payUrl !== null && !$isUrl($payUrl)) {
-            $errors[] = 'PAYMENT_PAGE_URL: must be a full URL, e.g. https://your-store.com/pages/subscription-payment';
-        }
-        $v['PAYMENT_PAGE_URL'] = rtrim($payUrl ?? $v['STORE_URL'] . '/pages/subscription-payment', '/');
         // The customer's "Manage subscription" page (linked from emails and the result page).
         $manageUrl = $raw('MANAGE_SUBSCRIPTION_URL');
         if ($manageUrl !== null && !$isUrl($manageUrl)) {

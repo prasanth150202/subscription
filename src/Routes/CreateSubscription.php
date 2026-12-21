@@ -187,8 +187,8 @@ final class CreateSubscription
         return [
             'subscriptionId' => $id,
             'shortUrl' => $rzSubscription['short_url'] ?? null,
-            // The store page that opens Razorpay: the basket page sends the customer here.
-            'paymentPageUrl' => CheckoutResult::paymentPageUrl($id),
+            // Sends the customer to Razorpay's payment page: the basket page just goes here.
+            'paymentUrl' => CheckoutResult::paymentUrl($id),
             'checkout' => $checkout,
             'result' => [
                 'pageUrl' => Config::str('CHECKOUT_RESULT_URL'),
