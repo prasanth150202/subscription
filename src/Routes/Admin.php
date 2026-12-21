@@ -9,6 +9,7 @@ use App\Db;
 use App\Http\Fields;
 use App\Http\Request;
 use App\Http\Response;
+use App\Http\Security;
 use App\Jobs\DailyCheck;
 use App\Logger;
 use App\Repo;
@@ -108,23 +109,148 @@ final class Admin
             . '</select></label><button class="small">Show</button></form>';
     }
 
+    private const SESSION_COOKIE = 'admin_session';
+    private const SESSION_IDLE = 2 * 3600;      // signed out after 2 hours without using the admin
+    private const SESSION_MAX = 12 * 3600;      // and always after 12 hours
+
+    /**
+     * Every /admin page needs a signed-in session (the login page itself excepted). Pages send you to the
+     * login page; the JSON API answers 401.
+     */
     public static function requireAdmin(Request $request): bool
     {
-        $parts = explode(' ', $request->header('authorization') ?? '', 2);
-        if ($parts[0] === 'Basic' && !empty($parts[1])) {
-            $decoded = (string) base64_decode($parts[1], true);
-            $colon = strpos($decoded, ':');
-            $password = $colon === false ? $decoded : substr($decoded, $colon + 1);
-            if (hash_equals(hash('sha256', Config::str('ADMIN_PASSWORD'), true), hash('sha256', $password, true))) {
-                // The store picked in the header (remembered in a cookie) filters every list.
-                $shop = is_string($_COOKIE[self::SHOP_COOKIE] ?? null) ? $_COOKIE[self::SHOP_COOKIE] : '';
-                Repo::$shop = preg_match(self::SHOP_PATTERN, $shop) ? $shop : null;
-                return true;
-            }
+        $path = $request->path;
+        if ($path === '/admin/login') {
+            return true;
         }
-        header('WWW-Authenticate: Basic realm="Subscriptions admin", charset="UTF-8"');
-        Response::text('Login required', 401);
-        return false;
+        // Only the login page's session counts. (The old browser password pop-up is gone: browsers
+        // resend those details by themselves, so "Log out" could never really sign out.)
+        if (!self::validSession()) {
+            if (str_starts_with($path, '/admin/api/')) {
+                Response::json(['error' => 'Login required'], 401);
+            } else {
+                $next = $request->method === 'GET' ? ($_SERVER['REQUEST_URI'] ?? '/admin') : '/admin';
+                Response::redirect('/admin/login' . ($next !== '/admin' ? '?next=' . rawurlencode($next) : ''));
+            }
+            return false;
+        }
+        // The store picked in the header (remembered in a cookie) filters every list.
+        $shop = is_string($_COOKIE[self::SHOP_COOKIE] ?? null) ? $_COOKIE[self::SHOP_COOKIE] : '';
+        Repo::$shop = preg_match(self::SHOP_PATTERN, $shop) ? $shop : null;
+        return true;
+    }
+
+    /** GET /admin/login: the sign-in form. POST: checks the password and starts a session. */
+    public static function login(Request $request): void
+    {
+        $next = is_string($_GET['next'] ?? $_POST['next'] ?? null) ? (string) ($_GET['next'] ?? $_POST['next']) : '/admin';
+        // Only back into the admin, never to another site.
+        if (!preg_match('#^/admin(/[A-Za-z0-9/_.?=&%-]*)?$#', $next) || str_starts_with($next, '/admin/login')) {
+            $next = '/admin';
+        }
+        $error = '';
+        if ($request->method === 'POST') {
+            if (!Security::rateLimit($request, 'admin-login', 10, 900)) {
+                return;
+            }
+            $user = is_string($_POST['username'] ?? null) ? trim($_POST['username']) : '';
+            $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+            if (self::checkLogin($user, $password)) {
+                Logger::info('Admin signed in');
+                self::issueSession(time());
+                Response::redirect($next);
+                return;
+            }
+            Logger::warn('Admin sign-in failed');
+            usleep(400000);
+            $error = 'Wrong ' . (Config::str('ADMIN_USER') !== '' ? 'username or password' : 'password') . '. Please try again.';
+        } elseif (self::validSession()) {
+            Response::redirect($next);
+            return;
+        }
+        $signedOut = isset($_GET['signed_out']);
+        $needUser = Config::str('ADMIN_USER') !== '';
+        Response::html('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Sign in · Subscriptions admin</title><style>
+  :root { --ink:#1a1a1a; --muted:#667085; --line:#e4e7ec; --bg:#f8f9fb; --bad:#b42318; --good:#067647; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { width: 100%; max-width: 360px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 28px 24px; box-shadow: 0 1px 3px rgba(16,24,40,.08); }
+  h1 { font-size: 20px; margin: 0 0 4px; } p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
+  label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 14px; }
+  input { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  input:focus { outline: 2px solid #175cd3; outline-offset: -1px; }
+  button { width: 100%; padding: 11px; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .msg { padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 16px; }
+  .bad { background: #fef3f2; color: var(--bad); } .good { background: #ecfdf3; color: var(--good); }
+</style></head><body><main>
+<h1>Subscriptions admin</h1><p>Sign in to continue.</p>'
+            . ($error !== '' ? '<div class="msg bad" role="alert">' . self::e($error) . '</div>' : '')
+            . ($signedOut && $error === '' ? '<div class="msg good">You have signed out.</div>' : '')
+            . (isset($_GET['expired']) && $error === '' ? '<div class="msg bad">Your session ended. Please sign in again.</div>' : '')
+            . '<form method="post" action="/admin/login"><input type="hidden" name="next" value="' . self::e($next) . '">'
+            . ($needUser ? '<label>Username<input name="username" autocomplete="username" required autofocus></label>' : '')
+            . '<label>Password<input type="password" name="password" autocomplete="current-password" required' . ($needUser ? '' : ' autofocus') . '></label>'
+            . '<button>Sign in</button></form></main></body></html>', $error !== '' ? 401 : 200);
+    }
+
+    /** POST /admin/logout */
+    public static function logout(Request $request): void
+    {
+        self::sessionCookie('', time() - 3600);
+        Logger::info('Admin signed out');
+        Response::redirect('/admin/login?signed_out=1');
+    }
+
+    /** Password (and username, when ADMIN_USER is set), compared in constant time. */
+    private static function checkLogin(string $user, string $password): bool
+    {
+        $passOk = hash_equals(hash('sha256', Config::str('ADMIN_PASSWORD'), true), hash('sha256', $password, true));
+        $wantUser = Config::str('ADMIN_USER');
+        $userOk = $wantUser === '' || hash_equals(hash('sha256', $wantUser, true), hash('sha256', $user, true));
+        return $passOk && $userOk;
+    }
+
+    /**
+     * The session is a signed cookie: "signed in at | last used". The key includes the admin password,
+     * so changing ADMIN_PASSWORD signs everyone out. Each request slides "last used" forward.
+     */
+    private static function validSession(): bool
+    {
+        $raw = is_string($_COOKIE[self::SESSION_COOKIE] ?? null) ? $_COOKIE[self::SESSION_COOKIE] : '';
+        if (!preg_match('/^(\d{10})\.(\d{10})\.([a-f0-9]{64})$/', $raw, $m) || !hash_equals(self::sessionSig($m[1] . '.' . $m[2]), $m[3])) {
+            return false;
+        }
+        $now = time();
+        if ((int) $m[1] < $now - self::SESSION_MAX || (int) $m[2] < $now - self::SESSION_IDLE) {
+            return false;
+        }
+        if ((int) $m[2] < $now - 60) {
+            self::issueSession((int) $m[1]);
+        }
+        return true;
+    }
+
+    private static function issueSession(int $signedInAt): void
+    {
+        $value = $signedInAt . '.' . time();
+        self::sessionCookie($value . '.' . self::sessionSig($value), min($signedInAt + self::SESSION_MAX, time() + self::SESSION_IDLE));
+    }
+
+    private static function sessionSig(string $value): string
+    {
+        $key = hash_hmac('sha256', 'admin-session|' . Config::str('ADMIN_USER') . '|' . Config::str('ADMIN_PASSWORD'), Config::str('RAZORPAY_KEY_SECRET'), true);
+        return hash_hmac('sha256', $value, $key);
+    }
+
+    private static function sessionCookie(string $value, int $expires): void
+    {
+        // Lax, not Strict: Shopify's connect step returns to /admin/shopify/callback from another site.
+        // Cross-site POSTs are refused by sameOriginPosts().
+        setcookie(self::SESSION_COOKIE, $value, [
+            'expires' => $expires, 'path' => '/admin', 'httponly' => true, 'samesite' => 'Lax',
+            'secure' => str_starts_with(Config::str('APP_URL'), 'https://'),
+        ]);
     }
 
     /** Browsers resend Basic auth on cross-site form posts, so POSTs must come from this site. */
@@ -1357,6 +1483,7 @@ final class Admin
   <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('payments', '/admin/payments', 'Payments') . $link('plans', '/admin/plans', 'Plans') . $link('cancellations', '/admin/cancellations', 'Cancellations') . $link('shopify', '/admin/shopify', 'Shopify') . '</nav>
   ' . self::shopPicker() . '
   <form method="post" action="/admin/daily-check" data-confirm="Run the daily check now? It syncs every subscription with Razorpay and creates any missing Shopify orders."><button class="small">Run daily check</button></form>
+  <form method="post" action="/admin/logout"><button class="small">Log out</button></form>
 </header>
 <main>' . $body . '</main>
 <script src="/admin.js"></script>

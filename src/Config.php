@@ -185,6 +185,8 @@ final class Config
             $errors[] = 'ADMIN_PASSWORD: must be at least 12 characters';
         }
         $v['ADMIN_PASSWORD'] = $password;
+        // Optional: when set, the admin login also asks for this username.
+        $v['ADMIN_USER'] = trim((string) ($raw('ADMIN_USER') ?? ''));
 
         $v['LOG_FILE'] = $raw('LOG_FILE') ?? $root . '/storage/logs/app.log';
 

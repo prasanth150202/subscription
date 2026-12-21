@@ -65,7 +65,9 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | POST | `/api/subscriptions/cancel` | Customer cancels from the manage page |
 | POST | `/api/create-order`, `/api/verify-payment` | One-time payments (demo page: `/checkout.html`) |
 | POST | `/webhooks/razorpay` | Razorpay webhooks |
-| GET | `/admin` | Admin (HTTP Basic auth, password `ADMIN_PASSWORD`): subscriptions by status, search |
+| GET/POST | `/admin/login` | Admin sign-in page: password `ADMIN_PASSWORD` (plus username `ADMIN_USER` if set). Signed cookie session: ends after 2 h unused or 12 h in all; changing the password signs everyone out; 10 sign-in attempts per 15 min |
+| POST | `/admin/logout` | Log out button in the admin header |
+| GET | `/admin` | Admin (signed in): subscriptions by status, search |
 | GET | `/admin/subscriptions/{id}` | One subscription: basket, payments, orders; edit customer and address; sync, pause, resume, cancel, delete draft |
 | GET/POST | `/admin/new`, `/admin/subscriptions` | Create a basket subscription and get its payment link |
 | GET | `/admin/payments` | Payment tracker: money collected this month and in all, refunds, upcoming charges (7 days / 5 weeks / 90 days), failed monthly payments, every payment with its charge number (2 of 6), order and refund; search and tabs |
