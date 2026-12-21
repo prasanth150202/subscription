@@ -2,6 +2,7 @@
 storage/logs/*
 storage/ratelimit/*
 storage/cache/*
+storage/backups/*
 !storage/**/.gitkeep
 legacy-node/node_modules/
 legacy-node/dist/

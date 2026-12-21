@@ -58,7 +58,8 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 </nav>
 
 <!-- ------------------------------------------------------------------ -->
-<h2 id="recurring">1. Monthly charge test (in progress)</h2>
+<h2 id="recurring">1. Monthly charge test (stopped)</h2>
+<p><b>21 Dec 2026:</b> all data from the first test store (tech-demo-new) was deleted from the database: 47 test-mode subscriptions, including sub_UDL7g0JCoXjLIX below, with their 68 products and 39 payments. A backup is kept on the developer's computer (<code>storage/backups/</code>, never pushed). The results below stay as a record.</p>
 <p><b>Question:</b> after the first payment, does Razorpay take the money automatically each month, and does each payment become a new Shopify order?</p>
 <p><b>Why not one charge per hour?</b> Razorpay has no hourly plans. The shortest billing period is weekly (a daily plan needs at least 7 days between charges). Instead, Razorpay test mode has a <b>Charge this now</b> button that takes the next payment immediately, as if the month had passed. Pressing it once an hour gives four "months" in four hours. Test cards can only be charged again within 3 days of the first payment, so the test must use a subscription paid in the last 3 days.</p>
 
