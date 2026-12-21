@@ -68,6 +68,46 @@ final class Admin
     ];
 
     /** HTTP Basic auth: any , the password must equal ADMIN_PASSWORD. Returns false after sending a 401. */
+    private const SHOP_COOKIE = 'admin_shop';
+    private const SHOP_PATTERN = '/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/';
+
+    /** GET /admin/store?shop=…: picks the store the admin pages show ("" = all stores), then goes back. */
+    public static function store(Request $request): void
+    {
+        $shop = is_string($_GET['shop'] ?? null) ? trim($_GET['shop']) : '';
+        $valid = $shop === '' || (preg_match(self::SHOP_PATTERN, $shop) && isset(Repo::shops()[$shop]));
+        if ($valid) {
+            setcookie(self::SHOP_COOKIE, $shop, [
+                'expires' => $shop === '' ? time() - 3600 : time() + 365 * 86400,
+                'path' => '/admin', 'httponly' => true, 'samesite' => 'Lax',
+                'secure' => str_starts_with(Config::str('APP_URL'), 'https://'),
+            ]);
+        }
+        // Back to the page the picker was on (admin pages send their own address as Referer).
+        $back = parse_url((string) ($request->header('referer') ?? ''));
+        $path = ($back['path'] ?? '') === '/admin' || str_starts_with($back['path'] ?? '', '/admin/') ? $back['path'] : '/admin';
+        $query = isset($back['query']) ? '?' . $back['query'] : '';
+        Response::redirect($path === '/admin/store' ? '/admin' : $path . $query);
+    }
+
+    /** "80e9ef-8d.myshopify.com" → "80e9ef-8d" (+ "· current" for the store this app uses now). */
+    private static function shopLabel(string $domain): string
+    {
+        return preg_replace('/\.myshopify\.com$/', '', $domain) . ($domain === Config::str('SHOPIFY_STORE_DOMAIN') ? ' · current' : '');
+    }
+
+    /** The store picker in the header. */
+    private static function shopPicker(): string
+    {
+        $options = '<option value="">All stores</option>';
+        foreach (Repo::shops() as $domain => $n) {
+            $options .= '<option value="' . self::e($domain) . '"' . ($domain === Repo::$shop ? ' selected' : '') . '>'
+                . self::e(self::shopLabel($domain)) . ' (' . $n . ')</option>';
+        }
+        return '<form class="shop" method="get" action="/admin/store"><label>Store <select name="shop" data-autosubmit>' . $options
+            . '</select></label><button class="small">Show</button></form>';
+    }
+
     public static function requireAdmin(Request $request): bool
     {
         $parts = explode(' ', $request->header('authorization') ?? '', 2);
@@ -76,6 +116,9 @@ final class Admin
             $colon = strpos($decoded, ':');
             $password = $colon === false ? $decoded : substr($decoded, $colon + 1);
             if (hash_equals(hash('sha256', Config::str('ADMIN_PASSWORD'), true), hash('sha256', $password, true))) {
+                // The store picked in the header (remembered in a cookie) filters every list.
+                $shop = is_string($_COOKIE[self::SHOP_COOKIE] ?? null) ? $_COOKIE[self::SHOP_COOKIE] : '';
+                Repo::$shop = preg_match(self::SHOP_PATTERN, $shop) ? $shop : null;
                 return true;
             }
         }
@@ -160,7 +203,7 @@ final class Admin
                 <td>' . self::badge($s['status']) . '</td>
                 <td>' . $charges . '</td>
                 <td>' . self::formatDate($s['nextChargeAt']) . '</td>
-                <td>' . self::formatDate($s['createdAt']) . '</td>
+                <td>' . self::formatDate($s['createdAt']) . (Repo::$shop === null && !empty($s['shopDomain']) ? '<br><span class="muted">' . self::e(self::shopLabel($s['shopDomain'])) . '</span>' : '') . '</td>
                 <td><a class="btn small" href="/admin/subscriptions/' . $s['id'] . '">Open</a></td>
               </tr>';
         }
@@ -1257,6 +1300,8 @@ final class Admin
   body { font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; color: var(--ink); background: var(--bg); }
   header { background: #fff; border-bottom: 1px solid var(--line); padding: .75rem 1.5rem; display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
   header strong { margin-right: 1rem; }
+  header form.shop { display: flex; gap: .4rem; align-items: center; margin: 0; }
+  header form.shop select { padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
   header nav { display: flex; gap: .25rem; flex-wrap: wrap; flex: 1; }
   header nav a { padding: .35rem .75rem; border-radius: 6px; color: var(--ink); text-decoration: none; }
   header nav a.on, header nav a:hover { background: var(--bg); }
@@ -1310,6 +1355,7 @@ final class Admin
 </style></head><body>
 <header><strong>Subscriptions admin</strong>
   <nav>' . $link('subs', '/admin', 'Subscriptions') . $link('new', '/admin/new', 'New subscription') . $link('payments', '/admin/payments', 'Payments') . $link('plans', '/admin/plans', 'Plans') . $link('cancellations', '/admin/cancellations', 'Cancellations') . $link('shopify', '/admin/shopify', 'Shopify') . '</nav>
+  ' . self::shopPicker() . '
   <form method="post" action="/admin/daily-check" data-confirm="Run the daily check now? It syncs every subscription with Razorpay and creates any missing Shopify orders."><button class="small">Run daily check</button></form>
 </header>
 <main>' . $body . '</main>

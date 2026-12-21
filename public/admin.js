@@ -9,6 +9,11 @@
     });
   });
 
+  // Header store picker: show the chosen store straight away.
+  document.querySelectorAll('select[data-autosubmit]').forEach((select) => {
+    select.addEventListener('change', () => select.form.submit());
+  });
+
   const form = document.getElementById('new-sub');
   if (!form) {
     return;

@@ -13,6 +13,29 @@ final class Repo
     private const SUBSCRIPTION_COLUMNS = ['razorpayCustomerId', 'shopifyCustomerId', 'status', 'nextChargeAt',
         'cancelRequestedAt', 'cancelEffectiveAt', 'cancelledBy', 'cancelReason'];
 
+    /** Admin store filter: only subscriptions of this Shopify store (null = all stores). */
+    public static ?string $shop = null;
+
+    /** SQL condition for the store filter on subscription alias $a ("" when showing all stores). */
+    private static function shopWhere(string $a, array &$params): string
+    {
+        if (self::$shop === null) {
+            return '';
+        }
+        $params[] = self::$shop;
+        return ($a !== '' ? "$a." : '') . '"shopDomain" = ?';
+    }
+
+    /** @return array<string, int> store domain => number of subscriptions */
+    public static function shops(): array
+    {
+        $out = [];
+        foreach (Db::all('SELECT "shopDomain", COUNT(*) AS "n" FROM "subscription" WHERE "shopDomain" IS NOT NULL GROUP BY 1 ORDER BY 2 DESC') as $r) {
+            $out[(string) $r['shopDomain']] = (int) $r['n'];
+        }
+        return $out;
+    }
+
     public static function subscriptionById(int $id): ?array
     {
         return self::subscription(Db::one('SELECT * FROM "subscription" WHERE "id" = ?', [$id]));
@@ -43,6 +66,9 @@ final class Repo
     {
         $where = [];
         $params = [];
+        if ($w = self::shopWhere('', $params)) {
+            $where[] = $w;
+        }
         if ($statuses) {
             $where[] = '"status" IN (' . implode(', ', array_fill(0, count($statuses), '?')) . ')';
             array_push($params, ...$statuses);
@@ -61,7 +87,9 @@ final class Repo
     public static function statusCounts(): array
     {
         $counts = [];
-        foreach (Db::all('SELECT "status", COUNT(*) AS "n" FROM "subscription" GROUP BY "status"') as $row) {
+        $params = [];
+        $w = self::shopWhere('', $params);
+        foreach (Db::all('SELECT "status", COUNT(*) AS "n" FROM "subscription"' . ($w ? " WHERE $w" : '') . ' GROUP BY "status"', $params) as $row) {
             $counts[(string) $row['status']] = (int) $row['n'];
         }
         return $counts;
@@ -157,12 +185,13 @@ final class Repo
     {
         $row = Db::one(
             'INSERT INTO "subscription" ("razorpaySubscriptionId", "planId", "shopifyVariantId", "name", "email",
-                "phone", "shippingAddress", "status", "planMonths", "discountPercent", "basketTotalPaise", "monthlyAmountPaise")
-             VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?) RETURNING "id"',
+                "phone", "shippingAddress", "status", "planMonths", "discountPercent", "basketTotalPaise", "monthlyAmountPaise", "shopDomain")
+             VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?) RETURNING "id"',
             [
                 $s['razorpaySubscriptionId'], $s['planId'], $s['shopifyVariantId'], $s['name'], $s['email'],
                 $s['phone'], json_encode($s['shippingAddress'], JSON_UNESCAPED_UNICODE), $s['status'],
                 $s['planMonths'] ?? null, $s['discountPercent'] ?? null, $s['basketTotalPaise'] ?? null, $s['monthlyAmountPaise'] ?? null,
+                $s['shopDomain'] ?? Config::str('SHOPIFY_STORE_DOMAIN'),
             ]
         );
         return (int) $row['id'];
@@ -264,6 +293,8 @@ final class Repo
      */
     public static function cancellations(int $limit = 500): array
     {
+        $params = [];
+        $w = self::shopWhere('s', $params);
         $rows = Db::all(
             'SELECT s.*,
                 (SELECT COUNT(*) FROM "payment" p WHERE p."subscriptionId" = s."id") AS "paymentCount",
@@ -274,9 +305,10 @@ final class Repo
                 SELECT * FROM "payment" p WHERE p."subscriptionId" = s."id" AND (p."razorpayRefundId" IS NOT NULL OR p."orderCancelledAt" IS NOT NULL)
                 ORDER BY p."id" DESC LIMIT 1
              ) r ON TRUE
-             WHERE s."cancelRequestedAt" IS NOT NULL
+             WHERE s."cancelRequestedAt" IS NOT NULL' . ($w ? " AND $w" : '') . '
              ORDER BY s."cancelRequestedAt" DESC
-             LIMIT ' . max(1, $limit)
+             LIMIT ' . max(1, $limit),
+            $params
         );
         return array_map(static function (array $row): array {
             $extra = [
@@ -300,15 +332,18 @@ final class Repo
      */
     public static function paymentTracker(int $limit = 1000): array
     {
+        $params = [];
+        $w = self::shopWhere('s', $params);
         $rows = Db::all(
             'SELECT p."id", p."subscriptionId", p."razorpayPaymentId", p."amountPaise", p."status", p."shopifyOrderName",
                     p."paidAt", p."createdAt", p."razorpayRefundId", p."refundedAt", p."orderCancelledAt",
                     p."refundStatus", p."refundBankRef", p."refundCheckedAt",
                     s."name", s."email", s."planMonths", s."razorpaySubscriptionId", s."status" AS "subscriptionStatus",
                     ROW_NUMBER() OVER (PARTITION BY p."subscriptionId" ORDER BY p."paidAt" NULLS LAST, p."id") AS "chargeNo"
-             FROM "payment" p JOIN "subscription" s ON s."id" = p."subscriptionId"
+             FROM "payment" p JOIN "subscription" s ON s."id" = p."subscriptionId"' . ($w ? " WHERE $w" : '') . '
              ORDER BY COALESCE(p."paidAt", p."createdAt") DESC, p."id" DESC
-             LIMIT ' . max(1, $limit)
+             LIMIT ' . max(1, $limit),
+            $params
         );
         return array_map(static fn (array $r): array => [
             'id' => (int) $r['id'],
@@ -336,6 +371,8 @@ final class Repo
     /** Money totals for the payment tracker (months in India time). */
     public static function paymentTotals(): array
     {
+        $params = [];
+        $w = self::shopWhere('s', $params);
         $r = Db::one(
             "SELECT
                 COALESCE(SUM(\"amountPaise\") FILTER (WHERE \"status\" IN ('captured','refunded','refund_pending')), 0) AS \"collected\",
@@ -345,7 +382,8 @@ final class Repo
                     AND COALESCE(\"paidAt\",\"createdAt\") >= date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS \"thisMonthCount\",
                 COALESCE(SUM(\"amountPaise\") FILTER (WHERE \"razorpayRefundId\" IS NOT NULL), 0) AS \"refunded\",
                 COUNT(*) FILTER (WHERE \"razorpayRefundId\" IS NOT NULL) AS \"refundedCount\"
-             FROM \"payment\""
+             FROM \"payment\"" . ($w ? " WHERE \"subscriptionId\" IN (SELECT s.\"id\" FROM \"subscription\" s WHERE $w)" : ''),
+            $params
         ) ?? [];
         return array_map('intval', $r);
     }
@@ -362,9 +400,9 @@ final class Repo
                     (SELECT COUNT(*) FROM \"payment\" p WHERE p.\"subscriptionId\" = s.\"id\" AND p.\"status\" IN ('captured','authorized','refunded','refund_pending')) AS \"paid\"
              FROM \"subscription\" s
              WHERE s.\"status\" IN ('active','authenticated') AND s.\"nextChargeAt\" IS NOT NULL
-               AND s.\"nextChargeAt\" < now() + make_interval(days => ?)
+               AND s.\"nextChargeAt\" < now() + make_interval(days => ?)" . (self::$shop !== null ? ' AND s."shopDomain" = ?' : '') . "
              ORDER BY s.\"nextChargeAt\"",
-            [max(1, $days)]
+            self::$shop !== null ? [max(1, $days), self::$shop] : [max(1, $days)]
         );
         return array_map(static fn (array $r): array => [
             'id' => (int) $r['id'], 'name' => (string) $r['name'], 'email' => (string) $r['email'],
@@ -382,7 +420,8 @@ final class Repo
         $rows = Db::all(
             "SELECT s.\"id\", s.\"name\", s.\"email\", s.\"status\", s.\"monthlyAmountPaise\", s.\"planMonths\", s.\"updatedAt\", s.\"razorpaySubscriptionId\",
                     (SELECT COUNT(*) FROM \"payment\" p WHERE p.\"subscriptionId\" = s.\"id\" AND p.\"status\" IN ('captured','refunded','refund_pending')) AS \"paid\"
-             FROM \"subscription\" s WHERE s.\"status\" IN ('pending','halted') ORDER BY s.\"updatedAt\" DESC"
+             FROM \"subscription\" s WHERE s.\"status\" IN ('pending','halted')" . (self::$shop !== null ? ' AND s."shopDomain" = ?' : '') . " ORDER BY s.\"updatedAt\" DESC",
+            self::$shop !== null ? [self::$shop] : []
         );
         return array_map(static fn (array $r): array => [
             'id' => (int) $r['id'], 'name' => (string) $r['name'], 'email' => (string) $r['email'], 'status' => (string) $r['status'],

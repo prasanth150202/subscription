@@ -70,6 +70,7 @@ $routes = [
     ['GET', '#^/admin/api/subscriptions$#', [Admin::class, 'apiSubscriptions']],
     ['GET', '#^/admin/new$#', [Admin::class, 'newForm']],
     ['GET', '#^/admin/payments$#', [Admin::class, 'payments']],
+    ['GET', '#^/admin/store$#', [Admin::class, 'store']],
     ['GET', '#^/admin/shopify$#', [Admin::class, 'shopify']],
     ['GET', '#^/admin/shopify/connect$#', [Admin::class, 'shopifyConnect']],
     ['GET', '#^/admin/shopify/callback$#', [Admin::class, 'shopifyCallback']],

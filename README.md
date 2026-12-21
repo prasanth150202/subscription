@@ -69,6 +69,7 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | GET | `/admin/subscriptions/{id}` | One subscription: basket, payments, orders; edit customer and address; sync, pause, resume, cancel, delete draft |
 | GET/POST | `/admin/new`, `/admin/subscriptions` | Create a basket subscription and get its payment link |
 | GET | `/admin/payments` | Payment tracker: money collected this month and in all, refunds, upcoming charges (7 days / 5 weeks / 90 days), failed monthly payments, every payment with its charge number (2 of 6), order and refund; search and tabs |
+| GET | `/admin/store?shop=…` | Header "Store" picker: show one Shopify store's subscriptions, payments and cancellations (remembered in a cookie; empty = all stores). Each subscription saves `shopDomain` (SHOPIFY_STORE_DOMAIN when created) |
 | GET | `/admin/shopify` | Shopify connection: method, live check, scopes, token expiry, **Connect Shopify** (one-time approval for expiring tokens) |
 | GET | `/admin/plans` | Plan options and the Razorpay plans, with a form to create a plan |
 | POST | `/admin/plans` | Create a Razorpay plan (name, monthly ₹, length, description) |
