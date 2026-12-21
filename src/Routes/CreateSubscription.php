@@ -144,7 +144,7 @@ final class CreateSubscription
      * redirect: true). `result` has the result-page links for what Razorpay doesn't report back:
      * the customer closing the window (cancelledUrl) or the window timing out (timeoutUrl).
      */
-    private static function checkoutResponse(array $rzSubscription, array $input, string $name, string $description): array
+    public static function checkoutResponse(array $rzSubscription, array $input, string $name, string $description): array
     {
         $id = (string) $rzSubscription['id'];
         $timeout = Config::int('CHECKOUT_TIMEOUT_SECONDS');
@@ -162,6 +162,8 @@ final class CreateSubscription
         return [
             'subscriptionId' => $id,
             'shortUrl' => $rzSubscription['short_url'] ?? null,
+            // The store page that opens Razorpay: the basket page sends the customer here.
+            'paymentPageUrl' => CheckoutResult::paymentPageUrl($id),
             'checkout' => $checkout,
             'result' => [
                 'pageUrl' => Config::str('CHECKOUT_RESULT_URL'),

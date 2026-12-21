@@ -642,7 +642,7 @@ final class Admin
     {
         $show = is_string($_GET['show'] ?? null) && in_array($_GET['show'], ['collected', 'refunded', 'attention'], true) ? $_GET['show'] : null;
         $q = trim(is_string($_GET['q'] ?? null) ? $_GET['q'] : '');
-        $list = Repo::paymentTracker();
+        $list = self::syncRefundStatuses(Repo::paymentTracker());
         $totals = Repo::paymentTotals();
         $days = in_array((int) ($_GET["days"] ?? 35), [7, 35, 90], true) ? (int) ($_GET["days"] ?? 35) : 35;
         $upcoming = Repo::upcomingCharges(max($days, 7));
@@ -652,6 +652,7 @@ final class Admin
         $attention = static fn (array $p): bool =>
             ($p['status'] === 'captured' && !$p['shopifyOrderName'] && !$p['orderCancelledAt'])
             || $p['status'] === 'refund_pending'
+            || $p['refundStatus'] === 'failed'
             || ($p['status'] === 'authorized' && strtotime((string) $p['paidAt']) < time() - 3600);
         $groupOf = static fn (array $p): string => match (true) {
             $attention($p) => 'attention',
@@ -689,7 +690,7 @@ final class Admin
                 $p['status'] === 'captured' => '<span class="bad">No order yet</span>',
                 default => '<span class="muted">—</span>',
             };
-            $refund = $p['razorpayRefundId'] ? '<span class="warn">' . self::money($p['amountPaise']) . ' refunded</span><br><span class="muted">' . self::formatDate($p['refundedAt']) . '</span>' : '';
+            $refund = $p['razorpayRefundId'] ? self::refundCell($p) : '';
             $rows .= '<tr' . ($attention($p) ? ' class="attn"' : '') . '>
                 <td>' . self::formatDate($p['paidAt']) . '</td>
                 <td><a href="/admin/subscriptions/' . $p['subscriptionId'] . '">' . self::e($p['name']) . '</a><br><span class="muted">' . self::e($p['email']) . '</span></td>
@@ -756,8 +757,62 @@ final class Admin
               <div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th class="num">Amount</th><th>Charge</th><th>Status</th><th>Shopify order</th><th>Payment ID</th></tr></thead>
               <tbody>' . ($rows ?: '<tr><td colspan="7" class="muted">No payments match.</td></tr>') . '</tbody></table></div>
               <p class="muted">Needs attention = money collected but no order yet, a refund that failed, or a payment authorised over an hour ago and not collected. The daily check retries missing orders.</p>
+              <p class="muted">Refund status comes from Razorpay. <b>Sent to bank</b> = Razorpay has sent the money; it reaches the customer in 5–7 working days. The customer can give the <b>bank ref</b> (RRN for UPI, ARN for cards) to their bank to trace it. <b>Being processed</b> is checked again each time this page opens.</p>
             </section>';
         Response::html(self::page('Payments', $body, 'payments'));
+    }
+
+    private const REFUND_STATUSES = [
+        'processed' => ['Sent to bank', 'good'],
+        'pending' => ['Being processed', 'warn'],
+        'created' => ['Being processed', 'warn'],
+        'failed' => ['Refund FAILED – refund it in Razorpay', 'bad'],
+        'not_found' => ['Not in this Razorpay account (made in test mode)', 'muted'],
+    ];
+
+    /** The refund part of a payment's status cell: amount, Razorpay's refund status, bank reference. */
+    private static function refundCell(array $p): string
+    {
+        [$label, $class] = self::REFUND_STATUSES[$p['refundStatus'] ?? ''] ?? ['Status not checked yet', 'muted'];
+        return '<span class="warn">' . self::money($p['amountPaise']) . ' refunded</span> <span class="muted">' . self::formatDate($p['refundedAt']) . '</span>'
+            . '<br><span class="' . $class . '">' . self::e($label) . '</span>'
+            . ($p['refundBankRef'] ? '<br><span class="muted">Bank ref</span> <code>' . self::e($p['refundBankRef']) . '</code>' : '')
+            . '<br><code class="muted">' . self::e((string) $p['razorpayRefundId']) . '</code>';
+    }
+
+    /**
+     * Asks Razorpay about refunds that aren't finished (or never checked), at most 10 per page load and
+     * each at most every 10 minutes, and saves the answer. Processed and failed are final.
+     */
+    private static function syncRefundStatuses(array $list): array
+    {
+        $asked = 0;
+        foreach ($list as $i => $p) {
+            if (!$p['razorpayRefundId'] || in_array($p['refundStatus'], ['processed', 'failed', 'not_found'], true)
+                || ($p['refundCheckedAt'] && strtotime($p['refundCheckedAt']) > time() - 600) || $asked >= 10) {
+                continue;
+            }
+            $asked++;
+            try {
+                $r = Razorpay::fetchRefund($p['razorpayPaymentId'], (string) $p['razorpayRefundId']);
+                $fields = [
+                    'refundStatus' => isset($r['status']) ? (string) $r['status'] : null,
+                    'refundBankRef' => Razorpay::refundBankRef($r) ?? $p['refundBankRef'],
+                    'refundCheckedAt' => gmdate('Y-m-d\TH:i:s\Z'),
+                ];
+                Repo::updatePayment($p['id'], $fields);
+                $list[$i] = array_merge($p, $fields);
+            } catch (\Throwable $error) {
+                // 400/404: this Razorpay account doesn't have the refund (made with the test keys) – final.
+                // Anything else (network, 5xx): try again in 10 minutes.
+                $missing = $error instanceof RazorpayError && in_array($error->statusCode, [400, 404], true);
+                $fields = ['refundCheckedAt' => gmdate('Y-m-d\TH:i:s\Z')] + ($missing ? ['refundStatus' => 'not_found'] : []);
+                Repo::updatePayment($p['id'], $fields);
+                $list[$i] = array_merge($p, $fields);
+                Logger::warn('Refund status check failed', ['refundId' => $p['razorpayRefundId'], 'err' => $error->getMessage()]);
+            }
+        }
+        return $list;
     }
 
     /** GET /admin/shopify: how the app gets its Shopify token, a live check, and the Connect button. */

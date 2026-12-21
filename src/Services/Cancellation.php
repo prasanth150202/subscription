@@ -147,6 +147,9 @@ final class Cancellation
                     'status' => 'refunded',
                     'razorpayRefundId' => (string) $refund['id'],
                     'refundedAt' => gmdate('Y-m-d\TH:i:s\Z'),
+                    'refundStatus' => isset($refund['status']) ? (string) $refund['status'] : null,
+                    'refundBankRef' => Razorpay::refundBankRef($refund),
+                    'refundCheckedAt' => gmdate('Y-m-d\TH:i:s\Z'),
                 ]);
                 $refunded = true;
             } catch (RazorpayError $error) {

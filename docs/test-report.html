@@ -112,6 +112,13 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Payment ID from another subscription in the status link</td><td>Ignored; shows this subscription's own payment</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Status answers not cached by the browser</td><td><code>Cache-Control: no-store</code></td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Customer wording</td><td>No technical words (Razorpay, webhook, IDs); script still runs</td><td><span class="tag t-ok">Pass</span> (code check; not yet seen in a browser)</td></tr>
+<tr><td>Returning customer: email + phone match an earlier subscription (email typed in capitals, phone as "+91 xxxxx xxxxx")</td><td>Name and address come back to fill the form</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Right email, wrong phone / unknown email</td><td><code>{"found":false}</code>, same answer as a new customer</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Bad email or phone</td><td>400 "Enter a valid email and 10-digit mobile number"</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Returning customer found only in Shopify (store order, no subscription)</td><td>Address from their last order</td><td><span class="tag t-warn">Test on live</span> (Shopify blocks this computer's IP)</td></tr>
+<tr><td>Payment page data: unpaid subscription</td><td>Razorpay options + plan summary (₹339.15/month, 3 months, Peanut Butter Muesli 400g)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Payment page data: already-paid subscription (HE5413)</td><td>Sends the customer to the result page instead</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Payment page data: wrong token</td><td>403</td><td><span class="tag t-ok">Pass</span></td></tr>
 </table></div>
 
 <!-- ------------------------------------------------------------------ -->
@@ -163,6 +170,7 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Form sent from another website</td><td>Blocked (403)</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Admin "cancel at end of month"</td><td>Doesn't refund</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Payments page (tracker)</td><td>35 payments, ₹27,366.77 collected, ₹1,305 refunded (9); charge numbers (1 of 12, 1 of 6…), refunds and cancelled orders shown; tabs, search by order number and 7-day / 5-week / 90-day upcoming lists work</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Payments page – refund status (21 Dec)</td><td>Each refund shows Razorpay's status and the bank reference. HE5414 (rfnd_UDU967jrNiySAA, ₹296.65) and HE5415 (rfnd_UDUYIoI9zWKHO0, ₹488.60): <b>Sent to bank</b>, RRNs 635216319446 and 635216317600. The 9 older test-mode refunds show "Not in this Razorpay account" and aren't checked again. Unfinished refunds are re-checked at most every 10 minutes, 10 per page load. A failed refund is listed under Needs attention. First load 11 s (asks Razorpay), after that 0.9 s</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Cancellations page</td><td>9 cancellations, ₹800 refunded across 4 orders, reasons listed</td><td><span class="tag t-ok">Pass</span></td></tr>
 </table></div>
 
@@ -225,10 +233,11 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
   <li>Closing or declining the payment window, in a real browser.</li>
   <li>A customer cancelling from the live manage page, end to end.</li>
   <li>Live-site speed after pushing.</li>
+  <li>New payment page (<code>/pages/subscription-payment</code>) and form autofill in a real browser.</li>
   <li>A real (live mode) payment before launch.</li>
 </ul>
 
-<footer>Updated 18 Dec 2026. Related: <a href="subscription-flows.html">Subscription flows and scenarios</a>.</footer>
+<footer>Updated 21 Dec 2026. Related: <a href="subscription-flows.html">Subscription flows and scenarios</a>.</footer>
 </div>
 </body>
 </html>

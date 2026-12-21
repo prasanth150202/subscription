@@ -303,6 +303,7 @@ final class Repo
         $rows = Db::all(
             'SELECT p."id", p."subscriptionId", p."razorpayPaymentId", p."amountPaise", p."status", p."shopifyOrderName",
                     p."paidAt", p."createdAt", p."razorpayRefundId", p."refundedAt", p."orderCancelledAt",
+                    p."refundStatus", p."refundBankRef", p."refundCheckedAt",
                     s."name", s."email", s."planMonths", s."razorpaySubscriptionId", s."status" AS "subscriptionStatus",
                     ROW_NUMBER() OVER (PARTITION BY p."subscriptionId" ORDER BY p."paidAt" NULLS LAST, p."id") AS "chargeNo"
              FROM "payment" p JOIN "subscription" s ON s."id" = p."subscriptionId"
@@ -320,6 +321,9 @@ final class Repo
             'razorpayRefundId' => $r['razorpayRefundId'],
             'refundedAt' => Db::iso($r['refundedAt']),
             'orderCancelledAt' => Db::iso($r['orderCancelledAt']),
+            'refundStatus' => $r['refundStatus'],
+            'refundBankRef' => $r['refundBankRef'],
+            'refundCheckedAt' => Db::iso($r['refundCheckedAt']),
             'name' => (string) $r['name'],
             'email' => (string) $r['email'],
             'planMonths' => $r['planMonths'] !== null ? (int) $r['planMonths'] : null,
@@ -388,10 +392,20 @@ final class Repo
         ], $rows);
     }
 
+    /** Name and address from this customer's latest subscription where both email and phone match. */
+    public static function savedCustomerDetails(string $email, string $phoneE164): ?array
+    {
+        $r = Db::one(
+            'SELECT "name", "shippingAddress" FROM "subscription" WHERE lower("email") = lower(?) AND "phone" = ? ORDER BY "id" DESC LIMIT 1',
+            [$email, $phoneE164]
+        );
+        return $r ? ['name' => (string) $r['name'], 'address' => json_decode((string) $r['shippingAddress'], true) ?: []] : null;
+    }
+
     /** Updates refund / order-cancel fields of a payment. */
     public static function updatePayment(int $id, array $fields): void
     {
-        $allowed = ['status', 'razorpayRefundId', 'refundedAt', 'orderCancelledAt'];
+        $allowed = ['status', 'razorpayRefundId', 'refundedAt', 'orderCancelledAt', 'refundStatus', 'refundBankRef', 'refundCheckedAt'];
         $sets = [];
         $params = [];
         foreach ($fields as $column => $value) {
@@ -450,7 +464,6 @@ final class Repo
         return [self::subscription($row), $items, $payments];
     }
 
-    /** The payment whose Shopify order is "#1031". */
     /** "#he 5413" → "HE5413": how a customer types an order name vs how Shopify stores it. */
     public static function orderNameKey(string $name): string
     {
@@ -458,6 +471,7 @@ final class Repo
     }
 
     /** Payment for a Shopify order name, ignoring #, spaces and capitals ("#1031", "1031", "he5413"). */
+    /** The payment whose Shopify order is "HE5413" / "#1031", however the customer typed it. */
     public static function paymentByOrderName(string $orderName): ?array
     {
         return self::payment(Db::one(

@@ -58,6 +58,8 @@ The app needs the scopes `read_products`, `read_customers`, `write_customers` an
 | GET | `/health` | Status and database check |
 | POST | `/api/subscriptions` | Storefront starts a subscription |
 | POST | `/api/subscriptions/callback` | Razorpay Checkout redirect; sends the customer to `CHECKOUT_RESULT_URL` |
+| POST | `/api/customers/lookup` | Basket form autofill: `{email, phone}` → `{found, name, shippingAddress}` when both match an earlier subscription or store customer (10 per 15 min) |
+| GET | `/api/subscriptions/checkout` | Payment page (`/pages/subscription-payment?subscription_id=…&token=…`): Razorpay options and plan summary; `state` is `ready`, or `paid`/`closed` with `resultUrl` |
 | GET | `/api/subscriptions/status` | Result page details (needs the link's token): state, plan, products, payment, order |
 | GET | `/api/subscriptions/manage` | Manage page details (needs the manage link's token) |
 | POST | `/api/subscriptions/cancel` | Customer cancels from the manage page |

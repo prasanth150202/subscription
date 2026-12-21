@@ -99,6 +99,24 @@ final class Razorpay
         return self::request('POST', '/payments/' . rawurlencode($paymentId) . '/refund', $notes ? ['notes' => $notes] : []);
     }
 
+    /** One refund of a payment: status (pending / processed / failed) and acquirer_data (arn / rrn). */
+    public static function fetchRefund(string $paymentId, string $refundId): array
+    {
+        return self::request('GET', '/payments/' . rawurlencode($paymentId) . '/refunds/' . rawurlencode($refundId));
+    }
+
+    /** The bank reference of a refund (ARN for cards, RRN for UPI), or null until the bank gives one. */
+    public static function refundBankRef(array $refund): ?string
+    {
+        $d = is_array($refund['acquirer_data'] ?? null) ? $refund['acquirer_data'] : [];
+        foreach (['arn', 'rrn', 'utr'] as $key) {
+            if (!empty($d[$key])) {
+                return (string) $d[$key];
+            }
+        }
+        return null;
+    }
+
     /**
      * The subscription a payment was made for, via its invoice (Razorpay creates one invoice per
      * charge, and the payment entity itself doesn't name the subscription). Null for other payments.

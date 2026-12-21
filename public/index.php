@@ -22,6 +22,7 @@ use App\Http\Security;
 use App\Logger;
 use App\Routes\Admin;
 use App\Routes\Callback;
+use App\Routes\Checkout;
 use App\Routes\ManageSubscription;
 use App\Routes\CreateSubscription;
 use App\Routes\Payments;
@@ -61,6 +62,8 @@ $routes = [
     ['GET', '#^/api/subscriptions/manage$#', [ManageSubscription::class, 'show']],
     ['POST', '#^/api/subscriptions/cancel$#', [ManageSubscription::class, 'cancel']],
     ['POST', '#^/api/subscriptions/lookup$#', [ManageSubscription::class, 'lookup']],
+    ['POST', '#^/api/customers/lookup$#', [Checkout::class, 'customerLookup']],
+    ['GET', '#^/api/subscriptions/checkout$#', [Checkout::class, 'paymentDetails']],
     ['POST', '#^/api/create-order$#', [Payments::class, 'createOrder']],
     ['POST', '#^/api/verify-payment$#', [Payments::class, 'verify']],
     ['GET', '#^/admin$#', [Admin::class, 'index']],
@@ -108,6 +111,13 @@ try {
         }
         // Order number + email/phone can be guessed at, so lookups are kept few.
         if ($method === 'POST' && $path === '/api/subscriptions/lookup' && !Security::rateLimit($request, 'lookup', 10, 900)) {
+            return;
+        }
+        // Email + phone fill in a saved address, so guesses are kept few.
+        if ($method === 'POST' && $path === '/api/customers/lookup' && !Security::rateLimit($request, 'customer-lookup', 10, 900)) {
+            return;
+        }
+        if ($method === 'GET' && $path === '/api/subscriptions/checkout' && !Security::rateLimit($request, 'checkout', 60, 900)) {
             return;
         }
         if ($method === 'POST' && $path === '/api/subscriptions/cancel' && !Security::rateLimit($request, 'cancel', 10, 900)) {

@@ -231,6 +231,49 @@ final class Shopify
         return ['id' => $created['id'], 'name' => $created['name']];
     }
 
+    /**
+     * Name and Indian shipping address of the store customer with this email, from their last order
+     * (else their default address), but only when the phone matches one on that customer, their
+     * addresses or last order. Null when there's no such customer or the phone doesn't match.
+     *
+     * @return array{name: string, address: array}|null
+     */
+    public static function savedCustomerDetails(string $email, string $phone10): ?array
+    {
+        $addr = 'firstName lastName address1 address2 city provinceCode zip countryCodeV2 phone';
+        $data = self::graphql(
+            'query($email: String!) { customerByIdentifier(identifier: { emailAddress: $email }) {
+                firstName lastName phone note
+                defaultAddress { ' . $addr . ' }
+                addresses(first: 10) { phone }
+                lastOrder { phone shippingAddress { ' . $addr . ' } }
+            } }',
+            ['email' => $email]
+        );
+        $c = $data['customerByIdentifier'] ?? null;
+        if (!$c) {
+            return null;
+        }
+        $last10 = static fn (?string $p): string => substr((string) preg_replace('/\D/', '', (string) $p), -10);
+        $phones = [$c['phone'] ?? null, $c['defaultAddress']['phone'] ?? null, $c['lastOrder']['phone'] ?? null, $c['lastOrder']['shippingAddress']['phone'] ?? null];
+        foreach ($c['addresses'] ?? [] as $a) {
+            $phones[] = $a['phone'] ?? null;
+        }
+        $match = in_array($phone10, array_map($last10, $phones), true)
+            || str_contains((string) preg_replace('/\D/', '', (string) ($c['note'] ?? '')), $phone10);
+        if (!$match) {
+            return null;
+        }
+        foreach ([$c['lastOrder']['shippingAddress'] ?? null, $c['defaultAddress'] ?? null] as $a) {
+            if (is_array($a) && ($a['countryCodeV2'] ?? '') === 'IN' && trim((string) ($a['address1'] ?? '')) !== '') {
+                $name = trim(($a['firstName'] ?? '') . ' ' . ($a['lastName'] ?? '')) ?: trim(($c['firstName'] ?? '') . ' ' . ($c['lastName'] ?? ''));
+                return ['name' => $name, 'address' => $a];
+            }
+        }
+        $name = trim(($c['firstName'] ?? '') . ' ' . ($c['lastName'] ?? ''));
+        return $name !== '' ? ['name' => $name, 'address' => []] : null;
+    }
+
     /** 98999 paise => "989.99" */
     private static function customerIdByEmail(string $email): ?string
     {
