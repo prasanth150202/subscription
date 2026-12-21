@@ -232,46 +232,46 @@ final class Shopify
     }
 
     /**
-     * Name and Indian shipping address of the store customer with this email, from their last order
-     * (else their default address), but only when the phone matches one on that customer, their
-     * addresses or last order. Null when there's no such customer or the phone doesn't match.
+     * A store customer's details for filling the basket form, found by email, phone (+91…) or
+     * customer id: name, email, an Indian mobile, and the shipping address of their last order (else
+     * their default address). Null when there's no such customer.
      *
-     * @return array{name: string, address: array}|null
+     * @param 'email'|'phone'|'id' $by
+     * @return array{ref: string, name: string, email: ?string, phone: ?string, address: ?array}|null
      */
-    public static function savedCustomerDetails(string $email, string $phone10): ?array
+    public static function customerDetails(string $by, string $value): ?array
     {
         $addr = 'firstName lastName address1 address2 city provinceCode zip countryCodeV2 phone';
-        $data = self::graphql(
-            'query($email: String!) { customerByIdentifier(identifier: { emailAddress: $email }) {
-                firstName lastName phone note
+        $fields = 'id firstName lastName email phone
                 defaultAddress { ' . $addr . ' }
-                addresses(first: 10) { phone }
-                lastOrder { phone shippingAddress { ' . $addr . ' } }
-            } }',
-            ['email' => $email]
-        );
-        $c = $data['customerByIdentifier'] ?? null;
+                lastOrder { phone shippingAddress { ' . $addr . ' } }';
+        $data = match ($by) {
+            'email' => self::graphql('query($v: String!) { c: customerByIdentifier(identifier: { emailAddress: $v }) { ' . $fields . ' } }', ['v' => $value]),
+            'phone' => self::graphql('query($v: String!) { c: customerByIdentifier(identifier: { phoneNumber: $v }) { ' . $fields . ' } }', ['v' => $value]),
+            'id' => self::graphql('query($v: ID!) { c: customer(id: $v) { ' . $fields . ' } }', ['v' => $value]),
+        };
+        $c = $data['c'] ?? null;
         if (!$c) {
             return null;
         }
-        $last10 = static fn (?string $p): string => substr((string) preg_replace('/\D/', '', (string) $p), -10);
-        $phones = [$c['phone'] ?? null, $c['defaultAddress']['phone'] ?? null, $c['lastOrder']['phone'] ?? null, $c['lastOrder']['shippingAddress']['phone'] ?? null];
-        foreach ($c['addresses'] ?? [] as $a) {
-            $phones[] = $a['phone'] ?? null;
-        }
-        $match = in_array($phone10, array_map($last10, $phones), true)
-            || str_contains((string) preg_replace('/\D/', '', (string) ($c['note'] ?? '')), $phone10);
-        if (!$match) {
-            return null;
-        }
-        foreach ([$c['lastOrder']['shippingAddress'] ?? null, $c['defaultAddress'] ?? null] as $a) {
-            if (is_array($a) && ($a['countryCodeV2'] ?? '') === 'IN' && trim((string) ($a['address1'] ?? '')) !== '') {
-                $name = trim(($a['firstName'] ?? '') . ' ' . ($a['lastName'] ?? '')) ?: trim(($c['firstName'] ?? '') . ' ' . ($c['lastName'] ?? ''));
-                return ['name' => $name, 'address' => $a];
+        $mobile = null;
+        foreach ([$c['phone'] ?? null, $c['lastOrder']['shippingAddress']['phone'] ?? null, $c['lastOrder']['phone'] ?? null, $c['defaultAddress']['phone'] ?? null] as $p) {
+            $d = substr((string) preg_replace('/\D/', '', (string) $p), -10);
+            if (preg_match('/^[6-9]\d{9}$/', $d)) {
+                $mobile = '+91' . $d;
+                break;
             }
         }
+        $address = null;
         $name = trim(($c['firstName'] ?? '') . ' ' . ($c['lastName'] ?? ''));
-        return $name !== '' ? ['name' => $name, 'address' => []] : null;
+        foreach ([$c['lastOrder']['shippingAddress'] ?? null, $c['defaultAddress'] ?? null] as $a) {
+            if (is_array($a) && ($a['countryCodeV2'] ?? '') === 'IN' && trim((string) ($a['address1'] ?? '')) !== '') {
+                $address = $a;
+                $name = trim(($a['firstName'] ?? '') . ' ' . ($a['lastName'] ?? '')) ?: $name;
+                break;
+            }
+        }
+        return ['ref' => (string) $c['id'], 'name' => $name, 'email' => $c['email'] ?? null, 'phone' => $mobile, 'address' => $address];
     }
 
     /** 98999 paise => "989.99" */

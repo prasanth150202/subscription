@@ -9,13 +9,13 @@ use App\Http\Response;
 use App\Logger;
 use App\Repo;
 use App\Services\CheckoutResult;
+use App\Services\SavedCustomer;
 
 /**
  * The two storefront steps around paying:
  *
- * - POST /api/customers/lookup {email, phone}: a returning customer's name and delivery address, so the
- *   basket form fills itself. Both must match the same earlier subscription or store customer;
- *   otherwise the answer is just {found: false}, the same as for a new customer.
+ * - POST /api/customers/lookup {email} or {phone}: finds a returning customer and answers with a masked
+ *   preview and a token (see SavedCustomer). The real details never reach the browser.
  * - GET /api/subscriptions/checkout?subscription_id=…&token=…: what the payment page needs to open
  *   Razorpay Checkout for a subscription the basket page just created.
  */
@@ -28,42 +28,20 @@ final class Checkout
         $email = is_array($body) && is_string($body['email'] ?? null) ? strtolower(trim($body['email'])) : '';
         $digits = is_array($body) && is_string($body['phone'] ?? null) ? (string) preg_replace('/\D/', '', $body['phone']) : '';
         $phone10 = (string) preg_replace('/^(91|0)(?=\d{10}$)/', '', $digits);
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 120 || !preg_match('/^[6-9]\d{9}$/', $phone10)) {
-            Response::json(['error' => 'Enter a valid email and 10-digit mobile number'], 400);
+        $email = $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && strlen($email) <= 120 ? $email : null;
+        $phone10 = preg_match('/^[6-9]\d{9}$/', $phone10) ? $phone10 : null;
+        if ($email === null && $phone10 === null) {
+            Response::json(['error' => 'Enter your email or 10-digit mobile number'], 400);
             return;
         }
 
-        $found = Repo::savedCustomerDetails($email, '+91' . $phone10);
-        $source = 'subscription';
-        if (!$found || empty($found['address']['address1'])) {
-            try {
-                $shop = \App\Services\Shopify::savedCustomerDetails($email, $phone10);
-                if ($shop && (!$found || !empty($shop['address']['address1']))) {
-                    [$found, $source] = [$shop, 'store'];
-                }
-            } catch (\Throwable $error) {
-                // A Shopify hiccup only means the customer types their address.
-                Logger::warn('Customer lookup in Shopify failed', ['err' => $error->getMessage()]);
-            }
-        }
+        $found = SavedCustomer::find($email, $phone10);
         if (!$found) {
             Response::json(['found' => false]);
             return;
         }
-        $a = $found['address'];
-        $clean = static fn ($v, int $max): string => mb_substr(trim((string) ($v ?? '')), 0, $max);
-        Logger::info('Returning customer details filled', ['source' => $source]);
-        Response::json([
-            'found' => true,
-            'name' => $clean($found['name'], 80),
-            'shippingAddress' => [
-                'address1' => $clean($a['address1'] ?? '', 120),
-                'address2' => $clean($a['address2'] ?? '', 120),
-                'city' => $clean($a['city'] ?? '', 60),
-                'provinceCode' => strtoupper($clean($a['provinceCode'] ?? '', 3)),
-                'zip' => (string) preg_replace('/\D/', '', $clean($a['zip'] ?? '', 10)),
-            ],
-        ]);
+        Logger::info('Returning customer found', ['source' => $found['source']]);
+        Response::json(['found' => true, 'savedDetailsToken' => SavedCustomer::token($found)] + SavedCustomer::preview($found));
     }
 
     public static function paymentDetails(Request $request): void

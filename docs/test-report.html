@@ -112,10 +112,12 @@ footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:v
 <tr><td>Payment ID from another subscription in the status link</td><td>Ignored; shows this subscription's own payment</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Status answers not cached by the browser</td><td><code>Cache-Control: no-store</code></td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Customer wording</td><td>No technical words (Razorpay, webhook, IDs); script still runs</td><td><span class="tag t-ok">Pass</span> (code check; not yet seen in a browser)</td></tr>
-<tr><td>Returning customer: email + phone match an earlier subscription (email typed in capitals, phone as "+91 xxxxx xxxxx")</td><td>Name and address come back to fill the form</td><td><span class="tag t-ok">Pass</span></td></tr>
-<tr><td>Right email, wrong phone / unknown email</td><td><code>{"found":false}</code>, same answer as a new customer</td><td><span class="tag t-ok">Pass</span></td></tr>
-<tr><td>Bad email or phone</td><td>400 "Enter a valid email and 10-digit mobile number"</td><td><span class="tag t-ok">Pass</span></td></tr>
-<tr><td>Returning customer found only in Shopify (store order, no subscription)</td><td>Address from their last order</td><td><span class="tag t-warn">Test on live</span> (Shopify blocks this computer's IP)</td></tr>
+<tr><td>Returning customer types only their email (in capitals)</td><td>Masked preview only: name "N••• K", email "?•••@gmail.com", phone "••••••6051", "Tiruppur, TN 641662", plus a token. No full address in the browser</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Returning customer types only their phone ("0" + 10 digits)</td><td>Masked preview + token (latest subscription with that phone)</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Unknown email / nothing valid typed</td><td><code>{"found":false}</code> / 400 "Enter your email or 10-digit mobile number"</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Token gives the server the same customer's full details; edited token</td><td>Same email, phone and PIN / refused</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Create subscription with the token and nothing else typed</td><td>No missing-details errors (name, email, phone and address filled on the server); without a token all four are "Required"; bad token → "Your saved details have expired"</td><td><span class="tag t-ok">Pass</span></td></tr>
+<tr><td>Returning customer found only in Shopify (store order, no subscription)</td><td>Preview from their last order</td><td><span class="tag t-warn">Test on live</span> (Shopify blocks this computer's IP)</td></tr>
 <tr><td>Payment page data: unpaid subscription</td><td>Razorpay options + plan summary (₹339.15/month, 3 months, Peanut Butter Muesli 400g)</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Payment page data: already-paid subscription (HE5413)</td><td>Sends the customer to the result page instead</td><td><span class="tag t-ok">Pass</span></td></tr>
 <tr><td>Payment page data: wrong token</td><td>403</td><td><span class="tag t-ok">Pass</span></td></tr>

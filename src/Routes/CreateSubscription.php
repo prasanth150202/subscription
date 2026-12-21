@@ -15,6 +15,7 @@ use App\Services\BasketSubscriptions;
 use App\Services\CheckoutResult;
 use App\Services\Razorpay;
 use App\Services\RazorpayError;
+use App\Services\SavedCustomer;
 use App\Services\Shopify;
 
 /**
@@ -97,6 +98,30 @@ final class CreateSubscription
 
     private static function handleBasket(array $body): void
     {
+        // A returning customer: fill in from their saved details whatever they didn't type.
+        if (array_key_exists('savedDetailsToken', $body) && $body['savedDetailsToken'] !== null && $body['savedDetailsToken'] !== '') {
+            $saved = is_string($body['savedDetailsToken']) ? SavedCustomer::resolve($body['savedDetailsToken']) : null;
+            if (!$saved) {
+                Response::json(['error' => 'Your saved details have expired. Please enter your details.', 'fields' => ['savedDetailsToken' => ['expired']]], 400);
+                return;
+            }
+            $blank = static fn ($v): bool => !is_string($v) || trim($v) === '';
+            foreach (['name', 'email', 'phone'] as $key) {
+                if ($blank($body[$key] ?? null) && !empty($saved[$key])) {
+                    $body[$key] = (string) $saved[$key];
+                }
+            }
+            $a = $body['shippingAddress'] ?? null;
+            if ((!is_array($a) || $blank($a['address1'] ?? null)) && !empty($saved['address']['address1'])) {
+                $sa = $saved['address'];
+                $body['shippingAddress'] = array_filter([
+                    'address1' => $sa['address1'] ?? null, 'address2' => $sa['address2'] ?? null, 'city' => $sa['city'] ?? null,
+                    'provinceCode' => isset($sa['provinceCode']) ? strtoupper((string) $sa['provinceCode']) : null,
+                    'zip' => isset($sa['zip']) ? (string) preg_replace('/\D/', '', (string) $sa['zip']) : null,
+                ], static fn ($v) => $v !== null && $v !== '');
+            }
+        }
+
         $fields = new Fields();
         $input = self::validateBasket($body, $fields);
         if ($input === null || !$fields->ok()) {

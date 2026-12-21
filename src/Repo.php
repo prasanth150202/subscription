@@ -392,14 +392,20 @@ final class Repo
         ], $rows);
     }
 
-    /** Name and address from this customer's latest subscription where both email and phone match. */
-    public static function savedCustomerDetails(string $email, string $phoneE164): ?array
+    /**
+     * The latest subscription with this email or this phone (either may be null). When both are given,
+     * a subscription matching both comes first.
+     */
+    public static function latestSubscriptionByContact(?string $email, ?string $phoneE164): ?array
     {
-        $r = Db::one(
-            'SELECT "name", "shippingAddress" FROM "subscription" WHERE lower("email") = lower(?) AND "phone" = ? ORDER BY "id" DESC LIMIT 1',
-            [$email, $phoneE164]
-        );
-        return $r ? ['name' => (string) $r['name'], 'address' => json_decode((string) $r['shippingAddress'], true) ?: []] : null;
+        if ($email === null && $phoneE164 === null) {
+            return null;
+        }
+        return self::subscription(Db::one(
+            'SELECT * FROM "subscription" WHERE lower("email") = lower(?) OR "phone" = ?
+             ORDER BY (lower("email") = lower(?) AND "phone" = ?) DESC, "id" DESC LIMIT 1',
+            [$email ?? '', $phoneE164 ?? '', $email ?? '', $phoneE164 ?? '']
+        ));
     }
 
     /** Updates refund / order-cancel fields of a payment. */
